@@ -1,5 +1,4 @@
-// AAISAHEB MEDICAL - Firebase account + automatic cloud backup and safe first restore.
-// One device at a time: automatic merge of simultaneous edits from multiple devices is not supported.
+// AAISAHEB MEDICAL - Firebase account + versioned Cloud Backup/Restore + automatic single-device-at-a-time sync.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, writeBatch, deleteDoc } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
@@ -26,11 +25,14 @@ const restoreBtn = document.getElementById('cloudRestore');
 const LOCAL_KEY = 'aaisaheb-medical-v01';
 const DATA_KEYS = ['medicines','suppliers','purchases','bills','batches','adjustments','salesReturns','purchaseReturns','auditLog'];
 const CHUNK_SIZE = 1; // one record per document keeps Firestore document size predictable
+const AUTO_PREFIX = 'aaisaheb-auto-sync-ready-';
 let currentUser = null;
 let busy = false;
-let autoSyncEnabled = false;
-let autoSyncTimer = null;
-let autoSyncAgain = false;
+let syncTimer = null;
+let suppressAuto = false;
+const autoKey = () => AUTO_PREFIX + (currentUser?.uid || '');
+function autoReady() { return !!currentUser && localStorage.getItem(autoKey()) === 'yes'; }
+function markAutoReady() { if (currentUser) localStorage.setItem(autoKey(), 'yes'); }
 
 function friendlyError(e) {
   const code = e?.code || '';
@@ -88,9 +90,9 @@ async function commitOps(ops) {
 // Uploads a new generation first, then switches the manifest. If upload fails,
 // the previous generation remains available and is not deleted.
 async function uploadCloud(automatic = false) {
-  if (!currentUser || busy) { if (automatic) autoSyncAgain = true; return; }
+  if (!currentUser || busy) return;
   if (!automatic && !confirm('या फोनमधील संपूर्ण डेटा Cloud Backup म्हणून सेव्ह करायचा? आधीचा Cloud Backup नवीन डेटाने बदलेल. दुसऱ्या फोनवरील वेगळ्या नोंदी यात आपोआप मिसळल्या जाणार नाहीत.')) return;
-  setBusy(true); syncStatus.textContent = automatic ? 'बदल Cloud वर आपोआप सेव्ह होत आहेत…' : 'डेटा तपासत आहे…';
+  setBusy(true); syncStatus.textContent = 'डेटा तपासत आहे…';
   try {
     const data = localDatabase();
     const root = collection(cloud, 'users', currentUser.uid, 'backups');
@@ -116,17 +118,18 @@ async function uploadCloud(automatic = false) {
       const deletes = oldDocs.docs.filter(d => d.id !== 'current' && d.data().generation === oldManifest.generation).map(d => ({ type:'delete', ref:d.ref }));
       await commitOps(deletes);
     }
-    syncStatus.textContent = automatic ? 'Automatic Sync पूर्ण: ' + Object.values(counts).reduce((a,b)=>a+b,0) + ' नोंदी Cloud वर सेव्ह.' : 'Cloud Backup यशस्वी: ' + Object.values(counts).reduce((a,b)=>a+b,0) + ' नोंदी.';
+    markAutoReady();
+    syncStatus.textContent = 'Cloud Sync पूर्ण: ' + Object.values(counts).reduce((a,b)=>a+b,0) + ' नोंदी. Automatic Sync सुरू आहे.';
   } catch (e) {
     syncStatus.textContent = 'Cloud Backup अयशस्वी. स्थानिक डेटा बदललेला नाही.';
     friendlyError(e);
-  } finally { setBusy(false); if (autoSyncAgain) { autoSyncAgain = false; scheduleAutoSync(); } }
+  } finally { setBusy(false); }
 }
 
 async function restoreCloud(automatic = false) {
   if (!currentUser || busy) return;
   if (!automatic && !confirm('Cloud मधील संपूर्ण डेटाने या फोनमधील स्थानिक डेटा बदलला जाईल. आधी सध्याच्या फोनच्या डेटाची JSON सुरक्षा प्रत डाउनलोड होईल. पुढे जायचे?')) return;
-  setBusy(true); syncStatus.textContent = automatic ? 'पहिला Cloud Backup या रिकाम्या फोनवर आणत आहे…' : 'Cloud Backup शोधत आहे…';
+  setBusy(true); syncStatus.textContent = 'Cloud Backup शोधत आहे…';
   try {
     const root = collection(cloud, 'users', currentUser.uid, 'backups');
     const manifestSnap = await getDoc(doc(root, 'current'));
@@ -144,9 +147,11 @@ async function restoreCloud(automatic = false) {
       if (restored[key].length !== count) throw new Error(key + ' मधील नोंदींची संख्या जुळत नाही. स्थानिक डेटा बदललेला नाही.');
     }
     // Ensure existing local data can be recovered before replacing it.
-    if (localStorage.getItem(LOCAL_KEY)) downloadLocalSafetyCopy();
+    downloadLocalSafetyCopy();
     localStorage.setItem(LOCAL_KEY, JSON.stringify(restored));
-    syncStatus.textContent = automatic ? 'Cloud मधील जुना डेटा या रिकाम्या फोनवर आला. अॅप Refresh होत आहे…' : 'Cloud Restore पूर्ण. सुरक्षिततेसाठी अॅप Refresh करा. आधीची स्थानिक प्रत डाउनलोड झाली आहे.';
+    markAutoReady();
+    suppressAuto = true;
+    syncStatus.textContent = 'Cloud Restore पूर्ण. सुरक्षिततेसाठी अॅप Refresh करा. आधीची स्थानिक प्रत डाउनलोड झाली आहे.';
     status.textContent = 'लॉगिन झाले: ' + currentUser.email;
     setTimeout(() => location.reload(), 1200);
   } catch (e) {
@@ -156,28 +161,43 @@ async function restoreCloud(automatic = false) {
 }
 
 function scheduleAutoSync() {
-  if (!currentUser || !autoSyncEnabled) return;
-  clearTimeout(autoSyncTimer);
-  autoSyncTimer = setTimeout(() => {
-    if (!navigator.onLine) { syncStatus.textContent = 'इंटरनेट नाही. डेटा फोनमध्ये सुरक्षित आहे; इंटरनेट आल्यावर Cloud Sync होईल.'; return; }
+  if (!currentUser || !autoReady() || suppressAuto || !navigator.onLine) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (!currentUser || !autoReady() || !navigator.onLine) return;
+    if (busy) { scheduleAutoSync(); return; }
     uploadCloud(true);
-  }, 2500);
+  }, 1800);
 }
-
 window.addEventListener('aaisaheb-local-save', scheduleAutoSync);
-window.addEventListener('online', () => { if (currentUser && autoSyncEnabled) scheduleAutoSync(); });
+window.addEventListener('online', () => {
+  if (currentUser && autoReady()) { syncStatus.textContent = 'Internet परत आले. Cloud Sync सुरू होत आहे…'; scheduleAutoSync(); }
+});
 
-async function initialCloudCheck(user) {
+async function prepareFirstSync(user) {
+  if (!user || autoReady()) return;
   try {
-    const local = localDatabase();
-    const hasLocalData = DATA_KEYS.some(k => local[k].length > 0);
     const root = collection(cloud, 'users', user.uid, 'backups');
     const snap = await getDoc(doc(root, 'current'));
-    if (snap.exists() && !hasLocalData) { await restoreCloud(true); return; }
-    if (!snap.exists() && hasLocalData && navigator.onLine) { await uploadCloud(true); return; }
-    autoSyncEnabled = true;
-    syncStatus.textContent = hasLocalData ? 'Automatic Sync सुरू आहे. बदल Save झाल्यावर Cloud वर आपोआप जातील. एकावेळी एकाच फोनवर काम करा.' : 'Cloud Backup रिकामा आहे. पहिली नोंद Save केल्यावर Automatic Sync सुरू होईल.';
-  } catch (e) { autoSyncEnabled = true; syncStatus.textContent = 'Automatic Sync सुरू; Cloud तपासताना अडचण. इंटरनेट आणि Firestore Rules तपासा.'; friendlyError(e); }
+    let local = null;
+    try { local = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null'); } catch {}
+    const localCount = local ? DATA_KEYS.reduce((n,k)=>n+(Array.isArray(local[k])?local[k].length:0),0) : 0;
+    if (snap.exists()) {
+      if (localCount > 0) {
+        const useCloud = confirm('या फोनमध्ये आधीपासून ' + localCount + ' नोंदी आहेत आणि Cloud वरही Backup आहे. OK = Cloud मधील डेटा या फोनवर आणा (आधी सुरक्षा प्रत डाउनलोड होईल). Cancel = या फोनचा डेटा Cloud वर पाठवा.');
+        if (useCloud) await restoreCloud(true); else await uploadCloud(true);
+      } else {
+        syncStatus.textContent = 'Cloud मधील जुना डेटा आणत आहे…';
+        await restoreCloud(true);
+      }
+    } else if (localCount > 0) {
+      syncStatus.textContent = 'पहिला Cloud Backup तयार होत आहे…';
+      await uploadCloud(true);
+    } else {
+      syncStatus.textContent = 'Cloud वर डेटा नाही. आधी औषध/बिल नोंद सेव्ह करा; Automatic Sync सुरू होईल.';
+      markAutoReady();
+    }
+  } catch (e) { syncStatus.textContent = 'पहिला Sync सुरू झाला नाही. स्थानिक डेटा सुरक्षित आहे. ' + (e?.message || ''); }
 }
 
 document.getElementById('cloudCreate').addEventListener('click', async () => {
@@ -193,20 +213,19 @@ document.getElementById('cloudLogin').addEventListener('click', async () => {
 document.getElementById('cloudLogout').addEventListener('click', async () => {
   try { await signOut(auth); password.value = ''; } catch (e) { friendlyError(e); }
 });
-uploadBtn.addEventListener('click', () => uploadCloud(false));
-restoreBtn.addEventListener('click', () => restoreCloud(false));
+uploadBtn.addEventListener('click', uploadCloud);
+restoreBtn.addEventListener('click', restoreCloud);
 onAuthStateChanged(auth, user => {
   currentUser = user;
   setBusy(false);
   if (user) {
     status.textContent = 'लॉगिन झाले: ' + user.email;
-    autoSyncEnabled = false;
-    syncStatus.textContent = 'Cloud कनेक्शन तपासत आहे…';
+    syncStatus.textContent = 'खाते तपासत आहे…';
     password.value = '';
-    initialCloudCheck(user);
+    prepareFirstSync(user);
   } else {
-    autoSyncEnabled = false;
     status.textContent = 'लॉगिन केलेले नाही. आधी Firebase Console मध्ये Email/Password सुरू करा.';
+    clearTimeout(syncTimer);
     syncStatus.textContent = 'लॉगिन केल्यानंतर Automatic Cloud Sync उपलब्ध होईल.';
   }
 });
