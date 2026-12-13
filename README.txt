@@ -1,12 +1,14 @@
-AAISAHEB MEDICAL - V0.10 TEST PROTOTYPE
+AAISAHEB MEDICAL - V0.11.5 FINAL CANDIDATE (TEST BUILD)
 
-This is an installable offline-first web app prototype, NOT a native Android APK and NOT ready for real pharmacy billing or statutory record keeping.
+Offline-first web app prototype for testing only. It is not a native Android APK and is not ready for real pharmacy billing or statutory record keeping.
 
-V0.9 adds Firebase Email/Password authentication and MANUAL Cloud Backup/Restore for the signed-in user's own account. It stores versioned backup records under users/{uid}/backups in Firestore. Upload writes a new generation and switches the manifest only after all records are uploaded. Restore validates all expected records and downloads a local JSON safety copy before replacing local data.
+V0.11.5 adds strict local database checks before Cloud upload, aborts restore if a local safety snapshot cannot be stored, and validates Cloud manifest counts and every chunk index/size before replacing local data. It includes Firebase Email/Password login, versioned Cloud Backup/Restore, debounced automatic upload after local saves when online, first-sync retry when internet returns, old app-cache cleanup, and a local pre-restore recovery snapshot.
 
-IMPORTANT: This is NOT automatic/live synchronization and does NOT merge concurrent changes. Use only one phone at a time: on phone A, upload Cloud Backup; on phone B, log in with the same account and Restore; after making changes on B, upload again before restoring on A. Do not enter bills on both phones at the same time. A Cloud Upload replaces the previous cloud snapshot.
+When restoring Cloud data, the current phone's local database is first copied into a separate browser storage key. After restore, use “पूर्वीचा डेटा डाउनलोड” in Settings to download that saved snapshot if needed. This recovery copy is stored only in that browser; clearing browser data can remove it. If the browser cannot store the safety copy, restore is aborted.
 
-FIRESTORE RULES (publish these in Firebase Console > Firestore Database > Rules):
+Use one phone at a time. Before switching phones, wait until the first phone reports Cloud Sync complete, then log in on the other phone. On first login, if a cloud snapshot exists and this phone has local records, choose carefully: OK restores cloud data; Cancel uploads this phone's local snapshot. Do not bill on both phones simultaneously. This build does not merge concurrent edits or enforce an exclusive device lock.
+
+Cloud data is stored under users/{uid}/backups in Firestore. Firestore Rules required:
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -16,21 +18,6 @@ service cloud.firestore {
   }
 }
 
-Firebase Console must have Authentication > Email/Password enabled. Both devices must use the same account. Never share the password or OTP. Firestore rules must be published before Cloud Backup/Restore will work. The Firebase web API key is public client configuration; data access is controlled by Authentication and Firestore Rules.
+Firebase Console must have Authentication > Email/Password enabled. Both devices must use the same account. Never share password or OTP.
 
-Current prototype areas: medicine master, suppliers, purchase entry, batch-wise stock, human/veterinary basic billing, loose-unit price calculation, bill history, print preview, JSON backup/restore, stock adjustment, customer sales return, purchase return, basic daily sales summary, basic H1 sales extraction, bill detail edit/cancel audit trail, device-local PIN gate, A4/80mm print layout selection.
-
-Important limitations:
-- Manual Cloud Backup/Restore only; no automatic background sync, live sync, conflict resolution, multi-user roles, or multi-device simultaneous billing.
-- Do not treat cloud backup as a statutory record system. Keep required records and supplier invoices separately.
-- PIN lock is device/browser-local and depends on Web Crypto; it is not a professionally audited security system. Use HTTPS.
-- H1 output is not a legally validated statutory register. Verify current Drugs Rules and required fields/retention with the Drug Inspector/pharmacist.
-- A4/80mm selection changes print CSS only; actual printer pairing and device-specific print testing are not implemented.
-- Profit, cash/UPI settlement, GST, OCR, supplier invoice image archive, advanced audit, and regulatory validation are not implemented.
-- Batch stock is tracked in packs; billing quantities are units. Verify pack size and all stock before use.
-- Customer returns may restore stock only when expiry is valid; operator must inspect returned goods physically before reselling.
-- Do not use this prototype as the sole statutory sales/purchase record.
-
-This ZIP contains source files; it is not an APK. Test on non-production/sample data before relying on it.
-
-V0.10 maintenance change: bumped the service-worker cache version and added firebase-auth.js to the local app shell cache list. Firebase SDK imports still require internet for account/cloud operations; core app pages/data remain device-local while offline. This is a source package, not an APK.
+Important limitations: automatic upload is a whole-database snapshot, not live merge; if two phones are used simultaneously, the later cloud snapshot can replace the earlier one. Keep separate statutory records and supplier invoices. H1 output is not legally validated; verify required fields and retention with the Drug Inspector/pharmacist. Printer pairing, GST, cash/UPI settlement, profit accounting, supplier invoice archive, multi-user roles, and regulatory validation are not complete. PIN is device/browser-local. Test thoroughly before any real pharmacy use.

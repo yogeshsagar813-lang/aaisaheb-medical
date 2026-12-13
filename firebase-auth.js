@@ -22,7 +22,9 @@ const email = document.getElementById('cloudEmail');
 const password = document.getElementById('cloudPassword');
 const uploadBtn = document.getElementById('cloudUpload');
 const restoreBtn = document.getElementById('cloudRestore');
+const safetyBtn = document.getElementById('cloudSafetyDownload');
 const LOCAL_KEY = 'aaisaheb-medical-v01';
+const SAFETY_KEY = 'aaisaheb-medical-before-cloud-restore-v1';
 const DATA_KEYS = ['medicines','suppliers','purchases','bills','batches','adjustments','salesReturns','purchaseReturns','auditLog'];
 const CHUNK_SIZE = 1; // one record per document keeps Firestore document size predictable
 const AUTO_PREFIX = 'aaisaheb-auto-sync-ready-';
@@ -30,6 +32,8 @@ let currentUser = null;
 let busy = false;
 let syncTimer = null;
 let suppressAuto = false;
+let preparingUid = null;
+let retryFirstSyncWhenReady = false;
 const autoKey = () => AUTO_PREFIX + (currentUser?.uid || '');
 function autoReady() { return !!currentUser && localStorage.getItem(autoKey()) === 'yes'; }
 function markAutoReady() { if (currentUser) localStorage.setItem(autoKey(), 'yes'); }
@@ -53,15 +57,24 @@ function setBusy(value) {
 }
 function localDatabase() {
   let value;
-  try { value = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null'); }
-  catch { throw new Error('या फोनमधील डेटा वाचता आला नाही. Restore करू नका.'); }
-  if (!value || typeof value !== 'object') throw new Error('या फोनमध्ये अॅपचा डेटा सापडला नाही. आधी अॅपमध्ये डेटा सेव्ह करा.');
+  const raw = localStorage.getItem(LOCAL_KEY);
+  if (!raw) throw new Error('या फोनमध्ये अॅपचा डेटा सापडला नाही. आधी अॅपमध्ये डेटा सेव्ह करा.');
+  try { value = JSON.parse(raw); }
+  catch { throw new Error('या फोनमधील डेटा वाचता आला नाही. Cloud Backup थांबवला आहे; डेटा बदललेला नाही.'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('स्थानिक डेटाची रचना चुकीची आहे. Cloud Backup थांबवला आहे.');
+  // These five collections exist in the original app database. Missing one can
+  // indicate an incomplete/corrupt database, so never silently upload it empty.
+  for (const key of ['medicines','suppliers','purchases','bills','batches']) {
+    if (!Array.isArray(value[key])) throw new Error('स्थानिक डेटामधील ' + key + ' विभाग उपलब्ध नाही. Cloud Backup थांबवला आहे.');
+  }
   const result = {};
-  for (const key of DATA_KEYS) result[key] = Array.isArray(value[key]) ? value[key] : [];
+  for (const key of DATA_KEYS) {
+    if (value[key] !== undefined && !Array.isArray(value[key])) throw new Error(key + ' विभागाची रचना चुकीची आहे. Cloud Backup थांबवला आहे.');
+    result[key] = Array.isArray(value[key]) ? value[key] : [];
+  }
   return result;
 }
-function downloadLocalSafetyCopy() {
-  const raw = localStorage.getItem(LOCAL_KEY);
+function downloadLocalSafetyCopy(raw = localStorage.getItem(LOCAL_KEY)) {
   if (!raw) throw new Error('सध्याचा स्थानिक डेटा सापडला नाही; सुरक्षित प्रत तयार करता आली नाही.');
   const blob = new Blob([raw], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -70,6 +83,12 @@ function downloadLocalSafetyCopy() {
   a.download = 'aaisaheb-medical-before-cloud-restore-' + new Date().toISOString().slice(0,10) + '.json';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+function downloadStoredSafetyCopy() {
+  const raw = localStorage.getItem(SAFETY_KEY);
+  if (!raw) { syncStatus.textContent = 'या फोनवर Cloud Restore आधीची सुरक्षा प्रत उपलब्ध नाही.'; return; }
+  downloadLocalSafetyCopy(raw);
+  syncStatus.textContent = 'Cloud Restore आधीची सुरक्षा प्रत डाउनलोड केली. Downloads फोल्डर तपासा.';
 }
 function split(arr, size) {
   const chunks = [];
@@ -131,6 +150,13 @@ async function restoreCloud(automatic = false) {
   if (!automatic && !confirm('Cloud मधील संपूर्ण डेटाने या फोनमधील स्थानिक डेटा बदलला जाईल. आधी सध्याच्या फोनच्या डेटाची JSON सुरक्षा प्रत डाउनलोड होईल. पुढे जायचे?')) return;
   setBusy(true); syncStatus.textContent = 'Cloud Backup शोधत आहे…';
   try {
+    // Save a complete recovery snapshot before any network request or overwrite.
+    // If browser storage is full, abort safely rather than proceeding without it.
+    const localBeforeRestore = localStorage.getItem(LOCAL_KEY);
+    if (localBeforeRestore) {
+      try { localStorage.setItem(SAFETY_KEY, localBeforeRestore); }
+      catch { throw new Error('या फोनमध्ये सुरक्षा प्रत ठेवण्यासाठी जागा नाही. Cloud Restore थांबवला आहे; जुना डेटा सुरक्षित आहे.'); }
+    }
     const root = collection(cloud, 'users', currentUser.uid, 'backups');
     const manifestSnap = await getDoc(doc(root, 'current'));
     if (!manifestSnap.exists()) throw new Error('Cloud Backup सापडला नाही. आधी पहिल्या फोनवर Cloud Backup करा.');
@@ -139,19 +165,32 @@ async function restoreCloud(automatic = false) {
     const restored = {};
     const docs = await getDocs(root);
     for (const key of DATA_KEYS) {
-      const count = Number(manifest.counts[key] || 0);
+      const rawCount = manifest.counts[key];
+      if (!Number.isSafeInteger(rawCount) || rawCount < 0 || rawCount > 1000000) throw new Error(key + ' च्या Cloud नोंदींची संख्या वैध नाही. स्थानिक डेटा बदललेला नाही.');
+      const count = rawCount;
       const expected = Math.ceil(count / CHUNK_SIZE);
-      const chunks = docs.docs.filter(d => d.data().generation === manifest.generation && d.data().key === key).sort((a,b)=>(a.data().index||0)-(b.data().index||0));
+      const chunks = docs.docs.filter(d => d.id !== 'current' && d.data().generation === manifest.generation && d.data().key === key).sort((a,b)=>a.data().index-b.data().index);
       if (chunks.length !== expected) throw new Error(key + ' च्या Cloud नोंदी अपूर्ण आहेत. स्थानिक डेटा बदललेला नाही.');
-      restored[key] = chunks.flatMap(d => Array.isArray(d.data().records) ? d.data().records : []);
+      const records = [];
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i].data();
+        if (chunk.index !== i || !Array.isArray(chunk.records) || chunk.records.length !== 1) throw new Error(key + ' च्या Cloud नोंदींचा क्रम/आकार चुकीचा आहे. स्थानिक डेटा बदललेला नाही.');
+        records.push(...chunk.records);
+      }
+      restored[key] = records;
       if (restored[key].length !== count) throw new Error(key + ' मधील नोंदींची संख्या जुळत नाही. स्थानिक डेटा बदललेला नाही.');
     }
-    // Ensure existing local data can be recovered before replacing it.
-    downloadLocalSafetyCopy();
+    for (const key of ['medicines','suppliers','purchases','bills','batches']) {
+      if (!Array.isArray(restored[key])) throw new Error('Cloud मधील ' + key + ' विभाग वैध नाही. स्थानिक डेटा बदललेला नाही.');
+    }
+    // The pre-restore local snapshot is already stored under SAFETY_KEY.
+    // Offer a separate download control because mobile browsers may block
+    // downloads started after asynchronous Firestore requests.
     localStorage.setItem(LOCAL_KEY, JSON.stringify(restored));
+    safetyBtn.disabled = !localStorage.getItem(SAFETY_KEY);
     markAutoReady();
     suppressAuto = true;
-    syncStatus.textContent = 'Cloud Restore पूर्ण. सुरक्षिततेसाठी अॅप Refresh करा. आधीची स्थानिक प्रत डाउनलोड झाली आहे.';
+    syncStatus.textContent = 'Cloud Restore पूर्ण. आधीचा स्थानिक डेटा या फोनमध्ये सुरक्षित प्रत म्हणून ठेवला आहे. गरज असल्यास “पूर्वीचा डेटा डाउनलोड” दाबा. अॅप Refresh होत आहे.';
     status.textContent = 'लॉगिन झाले: ' + currentUser.email;
     setTimeout(() => location.reload(), 1200);
   } catch (e) {
@@ -171,11 +210,20 @@ function scheduleAutoSync() {
 }
 window.addEventListener('aaisaheb-local-save', scheduleAutoSync);
 window.addEventListener('online', () => {
-  if (currentUser && autoReady()) { syncStatus.textContent = 'Internet परत आले. Cloud Sync सुरू होत आहे…'; scheduleAutoSync(); }
+  if (!currentUser) return;
+  if (preparingUid === currentUser.uid) { retryFirstSyncWhenReady = true; return; }
+  if (autoReady()) {
+    syncStatus.textContent = 'Internet परत आले. Cloud Sync सुरू होत आहे…';
+    scheduleAutoSync();
+  } else {
+    syncStatus.textContent = 'Internet परत आले. पहिला Cloud Sync पुन्हा तपासत आहे…';
+    prepareFirstSync(currentUser);
+  }
 });
 
 async function prepareFirstSync(user) {
-  if (!user || autoReady()) return;
+  if (!user || autoReady() || preparingUid === user.uid) return;
+  preparingUid = user.uid;
   try {
     const root = collection(cloud, 'users', user.uid, 'backups');
     const snap = await getDoc(doc(root, 'current'));
@@ -198,6 +246,13 @@ async function prepareFirstSync(user) {
       markAutoReady();
     }
   } catch (e) { syncStatus.textContent = 'पहिला Sync सुरू झाला नाही. स्थानिक डेटा सुरक्षित आहे. ' + (e?.message || ''); }
+  finally {
+    if (preparingUid === user.uid) preparingUid = null;
+    if (retryFirstSyncWhenReady && currentUser?.uid === user.uid && !autoReady()) {
+      retryFirstSyncWhenReady = false;
+      if (navigator.onLine) setTimeout(() => prepareFirstSync(user), 500);
+    }
+  }
 }
 
 document.getElementById('cloudCreate').addEventListener('click', async () => {
@@ -215,6 +270,8 @@ document.getElementById('cloudLogout').addEventListener('click', async () => {
 });
 uploadBtn.addEventListener('click', uploadCloud);
 restoreBtn.addEventListener('click', restoreCloud);
+safetyBtn.addEventListener('click', downloadStoredSafetyCopy);
+safetyBtn.disabled = !localStorage.getItem(SAFETY_KEY);
 onAuthStateChanged(auth, user => {
   currentUser = user;
   setBusy(false);
