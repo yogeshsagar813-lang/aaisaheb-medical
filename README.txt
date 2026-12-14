@@ -1,4 +1,4 @@
-AAISAHEB MEDICAL - BUILD 0.11.6 - FINAL TEST PACKAGE
+AAISAHEB MEDICAL - BUILD 0.12.1 - FIXED TEST PACKAGE
 
 This package contains the six files used by the current GitHub main branch:
 app.js, firebase-auth.js, index.html, manifest.webmanifest, sw.js, and this README.
@@ -37,7 +37,7 @@ KNOWN LIMITATIONS
 - Printer pairing and real-world print output need testing on the actual printer/browser.
 
 VERSION NOTE
-Build markers in index.html and service-worker cache are 0.11.6 / v11-6. This README corrects the stale v0.11.5 label that was present in the earlier package documentation. No claim is made that Firebase Console settings or Firestore Rules have been deployed; those must be checked in the Firebase project.
+Earlier package build markers were stale; current build markers are 0.12.1 / v12-1. No claim is made that Firebase Console settings or Firestore Rules have been deployed; those must be checked in the Firebase project.
 
 
 Build 0.11.7 UI update:
@@ -45,3 +45,39 @@ Build 0.11.7 UI update:
 - Dashboard medicine search searches only medicines already saved in Medicine Master and displays their saved composition, company and schedule.
 - Medicine Master list now shows composition clearly.
 - No online drug database lookup is included; composition must be entered/verified by the store operator.
+
+BUILD 0.11.9 - CUSTOMER + SUPPLIER LEDGERS
+- Supplier Ledger: supplier purchase entries grouped by supplier/invoice and supplier payment entries reduce the supplier balance.
+- Customer Ledger: new bills support Cash, UPI, Credit, and Partial payment. Customer balance is calculated from the unpaid portion of bills minus recorded customer receipts.
+- Customer payments are recorded separately from supplier payments; both ledgers remain independent.
+- Customer payment history, supplier payment history, and ledger data are included in the normal local/cloud snapshot and JSON backup.
+- Existing bills without a saved due amount are treated as fully paid for the new customer-ledger calculation; this avoids inventing historical customer debt.
+- Existing localStorage database key is unchanged.
+- This remains a test/prototype build. Verify all workflows with sample records before live pharmacy use. Do not treat it as validated statutory accounting software.
+
+
+BUILD 0.12.2 - PURCHASE PAYMENT MODE FIX
+- Purchase Entry now requires a selected Supplier.
+- Purchase payment mode supports Credit, Cash, UPI and Partial.
+- Supplier outstanding is calculated as purchase value minus amount already paid at purchase, then minus later Supplier Payment entries.
+- Legacy purchase records without paymentMode remain treated as unpaid/credit to avoid silently removing existing supplier balances.
+- For a multi-medicine supplier invoice entered as multiple purchase rows, allocate the invoice payment across those rows; do not enter the full invoice payment repeatedly.
+- UI layout and existing database key remain unchanged.
+- This is still a test build; validate with sample data and a local backup before live use.
+
+BUILD 0.12.2 - LEDGER ACCOUNTING CORRECTIONS
+- Existing supplier purchase/payment rows without supplier IDs are linked to a matching saved supplier by normalized name where possible.
+- Purchase returns now create a supplier ledger credit using the matching purchase rate. If the same batch was purchased from multiple suppliers, the operator must choose the correct supplier/invoice; the app does not silently guess.
+- Customer sales returns reduce the relevant customer's outstanding bill balance in Customer Udhar.
+- Supplier overall outstanding summary now deducts supplier payment entries and purchase-return credits.
+- Interface styling is based on the user's preferred 0.11.7 retail layout; supplier/customer ledger pages are additional modules.
+- Syntax and archive integrity are checked. Real Android/browser, Firebase, printer, and end-to-end transaction testing are still required before live use.
+
+
+BUILD 0.12.2 - CLOUD LEDGER DATA FIX
+- Supplier Payment and Customer Payment collections are now included in Firebase snapshot upload and restore.
+- Older cloud manifests created before these two collections existed remain restorable; the missing new collections are treated as empty rather than blocking restore.
+- Supplier overall outstanding now deducts supplier purchase-return credits as well as payments.
+- Supplier overpayment confirmation now calculates the current balance after purchase returns.
+- The v0.11.7 stylesheet is retained exactly; the extra ledger tabs are additive.
+- JavaScript syntax, static HTML ID references, cloud key inclusion, legacy manifest compatibility, stylesheet comparison, and ZIP integrity were checked. Live Firebase/Android interaction remains untested.
