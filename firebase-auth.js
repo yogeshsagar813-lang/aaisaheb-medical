@@ -279,7 +279,18 @@ onAuthStateChanged(auth, user => {
     status.textContent = 'लॉगिन झाले: ' + user.email;
     syncStatus.textContent = 'खाते तपासत आहे…';
     password.value = '';
-    prepareFirstSync(user);
+    if (autoReady()) {
+      // Retry any local changes that were saved while offline, including when
+      // the app is reopened while the phone is already online.
+      if (navigator.onLine) {
+        syncStatus.textContent = 'जुना Pending Backup तपासत आहे…';
+        scheduleAutoSync();
+      } else {
+        syncStatus.textContent = 'Internet नाही. स्थानिक नोंदी सुरक्षित; Internet आल्यावर Backup होईल.';
+      }
+    } else {
+      prepareFirstSync(user);
+    }
   } else {
     status.textContent = 'लॉगिन केलेले नाही. आधी Firebase Console मध्ये Email/Password सुरू करा.';
     clearTimeout(syncTimer);
