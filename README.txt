@@ -97,3 +97,6 @@ BUILD 0.12.4 - A5 PRINT UPDATE
 - Service worker cache version bumped to v12-3 so updated files can load.
 - Existing local database key, bill records, supplier ledger, and Firebase backup logic are unchanged.
 - Test actual printer output and verify sample bills before live billing. This remains a test/prototype build, not certified pharmacy billing software.
+
+
+Version 0.12.5: Medicine Master now stores Human/Veterinary type. Billing medicine dropdown filters by selected bill type. Existing medicines default to Human and can be reclassified with the 'प्रकार बदला' action in Medicine Master. Test on Android before live billing.
