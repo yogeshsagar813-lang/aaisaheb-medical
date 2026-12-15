@@ -33,7 +33,6 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         if (android.os.Build.VERSION.SDK_INT >= 24) {
-            ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setJavaScriptEnabled(true);
             ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setAllowContentAccess(true);
         }
 
