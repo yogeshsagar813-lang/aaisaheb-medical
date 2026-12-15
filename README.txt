@@ -81,3 +81,12 @@ BUILD 0.12.2 - CLOUD LEDGER DATA FIX
 - Supplier overpayment confirmation now calculates the current balance after purchase returns.
 - The v0.11.7 stylesheet is retained exactly; the extra ledger tabs are additive.
 - JavaScript syntax, static HTML ID references, cloud key inclusion, legacy manifest compatibility, stylesheet comparison, and ZIP integrity were checked. Live Firebase/Android interaction remains untested.
+
+
+BUILD 0.12.3 - A5 PRINT UPDATE
+- Print settings now include A4, A5 (half of A4), and Thermal 80mm.
+- Bill printing selects the matching page size and uses compact 8mm margins for A4/A5 and 4mm for thermal.
+- Fixed print CSS so the body rule no longer swallows the table styling.
+- Service worker cache version bumped to v12-3 so updated files can load.
+- Existing local database key, bill records, supplier ledger, and Firebase backup logic are unchanged.
+- Test actual printer output and verify sample bills before live billing. This remains a test/prototype build, not certified pharmacy billing software.
