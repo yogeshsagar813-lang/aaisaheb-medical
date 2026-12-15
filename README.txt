@@ -1,4 +1,4 @@
-AAISAHEB MEDICAL - BUILD 0.12.3 - FIXED TEST PACKAGE
+AAISAHEB MEDICAL - BUILD 0.12.4 - FIXED TEST PACKAGE
 
 This package contains the six files used by the current GitHub main branch:
 app.js, firebase-auth.js, index.html, manifest.webmanifest, sw.js, and this README.
@@ -36,8 +36,15 @@ KNOWN LIMITATIONS
 - PIN is local to the browser/device and is not an account-level security control.
 - Printer pairing and real-world print output need testing on the actual printer/browser.
 
+BUILD 0.12.4 - MEDICINE REFILL REMINDERS
+- Added a Medicine Refill Reminder page to save customer name, mobile number, medicine/tablet name, date supplied, and days of supply.
+- The app calculates a reminder date 3 days before the estimated supply end date and shows due reminders on the dashboard.
+- WhatsApp opens with the approved Marathi message including customer name, medicine name, and आईसाहेब मेडिकल • रेणापूर फाटा, रेणापूर. The operator must manually review and send; no automatic WhatsApp messages are sent.
+- Reminder records are included in JSON backup/restore and Firebase cloud backup/restore. Older cloud backups remain compatible.
+- This feature has not yet been tested on a real Android device; test with sample data before use.
+
 VERSION NOTE
-Current build markers: 0.12.3 / v12-3. A5 print selection and service-worker cache version are included. Firebase Console settings and Firestore Rules deployment are not verified by this repository update; check them in the Firebase project.
+Current build markers: 0.12.4 / v12-4. A5 print selection and service-worker cache version are included. Firebase Console settings and Firestore Rules deployment are not verified by this repository update; check them in the Firebase project.
 
 
 Build 0.11.7 UI update:
@@ -83,7 +90,7 @@ BUILD 0.12.2 - CLOUD LEDGER DATA FIX
 - JavaScript syntax, static HTML ID references, cloud key inclusion, legacy manifest compatibility, stylesheet comparison, and ZIP integrity were checked. Live Firebase/Android interaction remains untested.
 
 
-BUILD 0.12.3 - A5 PRINT UPDATE
+BUILD 0.12.4 - A5 PRINT UPDATE
 - Print settings now include A4, A5 (half of A4), and Thermal 80mm.
 - Bill printing selects the matching page size and uses compact 8mm margins for A4/A5 and 4mm for thermal.
 - Fixed print CSS so the body rule no longer swallows the table styling.
