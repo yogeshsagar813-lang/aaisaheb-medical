@@ -25,7 +25,7 @@ const restoreBtn = document.getElementById('cloudRestore');
 const safetyBtn = document.getElementById('cloudSafetyDownload');
 const LOCAL_KEY = 'aaisaheb-medical-v01';
 const SAFETY_KEY = 'aaisaheb-medical-before-cloud-restore-v1';
-const DATA_KEYS = ['medicines','suppliers','purchases','bills','batches','adjustments','salesReturns','purchaseReturns','auditLog','supplierPayments','customerPayments'];
+const DATA_KEYS = ['medicines','suppliers','purchases','bills','batches','adjustments','salesReturns','purchaseReturns','auditLog','supplierPayments','customerPayments','refillReminders'];
 const CHUNK_SIZE = 1; // one record per document keeps Firestore document size predictable
 const AUTO_PREFIX = 'aaisaheb-auto-sync-ready-';
 let currentUser = null;
@@ -167,7 +167,7 @@ async function restoreCloud(automatic = false) {
     for (const key of DATA_KEYS) {
       // Older cloud snapshots predate the two payment-ledger collections.
       // Treat only these newly introduced collections as empty when absent.
-      const legacyOptional = key === 'supplierPayments' || key === 'customerPayments';
+      const legacyOptional = key === 'supplierPayments' || key === 'customerPayments' || key === 'refillReminders';
       const rawCount = manifest.counts[key] === undefined && legacyOptional ? 0 : manifest.counts[key];
       if (!Number.isSafeInteger(rawCount) || rawCount < 0 || rawCount > 1000000) throw new Error(key + ' च्या Cloud नोंदींची संख्या वैध नाही. स्थानिक डेटा बदललेला नाही.');
       const count = rawCount;
