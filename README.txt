@@ -1,4 +1,4 @@
-AAISAHEB MEDICAL - BUILD 0.12.1 - FIXED TEST PACKAGE
+AAISAHEB MEDICAL - BUILD 0.12.3 - FIXED TEST PACKAGE
 
 This package contains the six files used by the current GitHub main branch:
 app.js, firebase-auth.js, index.html, manifest.webmanifest, sw.js, and this README.
@@ -37,7 +37,7 @@ KNOWN LIMITATIONS
 - Printer pairing and real-world print output need testing on the actual printer/browser.
 
 VERSION NOTE
-Earlier package build markers were stale; current build markers are 0.12.1 / v12-1. No claim is made that Firebase Console settings or Firestore Rules have been deployed; those must be checked in the Firebase project.
+Current build markers: 0.12.3 / v12-3. A5 print selection and service-worker cache version are included. Firebase Console settings and Firestore Rules deployment are not verified by this repository update; check them in the Firebase project.
 
 
 Build 0.11.7 UI update:
