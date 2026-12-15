@@ -1,4 +1,4 @@
-const CACHE='aaisaheb-medical-v12-8';
+const CACHE='aaisaheb-medical-v12-9';
 const CACHE_PREFIX='aaisaheb-medical-';
 const FILES=['./','./index.html','./app.js','./firebase-auth.js','./manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES))));
