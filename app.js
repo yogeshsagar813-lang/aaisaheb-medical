@@ -86,9 +86,17 @@ function parseOcrRows(text){
   const tokens=before.split(/\s+/).filter(Boolean);if(tokens.length<3)continue;
   const batch=tokens[tokens.length-1].replace(/[^A-Z0-9/-]/gi,'');
   if(!/\d/.test(batch)||batch.length<3)continue;
-  let packParts=1;
-  if(tokens.length>=3&&/^(?:ML|M|GM|G|TAB|CAP|BO|LI|L|KG|PCS)$/i.test(tokens[tokens.length-2]))packParts=2;
-  let pack=normalizeOcrPack(tokens.slice(-1-packParts,-1).join(' '));
+  // Only accept a pack token when it has a recognizable numeric size + unit.
+  // Unknown suffixes (e.g. PBO, AB, OM, BOM) stay with the product name;
+  // they must never be silently misclassified as pack size.
+  let pack='',packParts=0;
+  const lastToken=tokens[tokens.length-2]||'';
+  const priorToken=tokens[tokens.length-3]||'';
+  if(/^\\d+(?:\\.\\d+)?(?:ML|M|GM|G|KG|LTR|LIT|L)$/i.test(lastToken)){
+   pack=normalizeOcrPack(lastToken);packParts=1;
+  }else if(/^\\d+(?:\\.\\d+)?$/i.test(priorToken)&&/^(?:ML|M|GM|G|KG|LTR|LIT|L)$/i.test(lastToken)){
+   pack=normalizeOcrPack(priorToken+' '+lastToken);packParts=2;
+  }
   let nameTokens=tokens.slice(0,-1-packParts);
   if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
@@ -106,9 +114,13 @@ function parseOcrRows(text){
   if(!(mrp>0&&mrp<1000000))mrp=0;
   if(!(rate>0&&rate<1000000))rate=0;
   if(!(amount>0&&amount<10000000))amount=0;
+  // Do not create phantom rows from continuation/header lines with no quantity or value.
+  if(!(qty>0)||(!(rate>0)&&!(amount>0)))continue;
   const med=matchMedicineInLine(rawName+' '+line);
-  const extracted=extractOcrCompany(rawName,med?.company||'');
-  const medicineName=med?.name||extracted.name;
+  // Company is populated only when an explicit known manufacturer token is present
+  // in the OCR line or an existing medicine record; never guess from the brand.
+  const extracted=extractOcrCompany(line,med?.company||'');
+  const medicineName=med?.name||rawName;
   const company=extracted.company;
   const expiry=exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2]);
   const row={medicineId:med?(med.id||med.name):'',medicineName,company,pack,batch,expiry,qty,free,mrp,rate,amount,sell:med?.sell||0,type:med?.type||'',sourceLine:line};
