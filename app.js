@@ -39,8 +39,8 @@ function matchMedicineInLine(line){const z=String(line).toLowerCase().replace(/[
 function normalizeOcrPack(value){
  let p=String(value||'').trim().replace(/[|]/g,' ').replace(/\s+/g,' ');
  const compact=p.replace(/\s+/g,'').toUpperCase();
- let m=compact.match(/^(\d+(?:\.\d+)?)(ML|M|GM|G|KG|LTR|LIT|L)$/);
- if(m){const unit={M:'ML',G:'GM',L:'LTR',LIT:'LTR'}[m[2]]||m[2];return m[1]+' '+unit}
+ let m=compact.match(/^(\d+(?:\.\d+)?)(ML|M|GM|G|KG|LTR|LIT|LI|L)$/);
+ if(m){const unit={M:'ML',G:'GM',L:'LTR',LI:'LTR',LIT:'LTR'}[m[2]]||m[2];return m[1]+' '+unit}
  return p;
 }
 function extractOcrCompany(name,knownCompany=''){
@@ -101,8 +101,12 @@ function parseOcrRows(text){
    pack=normalizeOcrPack(lastToken);packParts=1;
   }else if(/^\d+(?:\.\d+)?$/i.test(priorToken)&&/^(?:ML|M|GM|G|KG|LTR|LIT|L)$/i.test(lastToken)){
    pack=normalizeOcrPack(priorToken+' '+lastToken);packParts=2;
-  }else if(/^\d+BO$/i.test(lastToken)){
-   pack=lastToken.replace(/BO$/i,' BO');packParts=1;
+  }else if(/^\d+B[O0]$/i.test(lastToken)){
+   pack=lastToken.replace(/B[O0]$/i,' BO');packParts=1;
+  }else if(/^H[O0]M$/i.test(lastToken)&&/^ML$/i.test(priorToken)&&/^\d+$/.test(tokens[tokens.length-4]||'')){
+   pack=(tokens[tokens.length-4]+' ML');packParts=3;
+  }else if(/^\d+$/.test(lastToken)&&/^ML$/i.test(priorToken)){
+   pack=lastToken;packParts=1;
   }else if(/^(?:TAB|AB)$/i.test(lastToken)){
    pack='TAB';packParts=1;
   }else if(/^\d+\*\d+$/i.test(lastToken)){
