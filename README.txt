@@ -110,3 +110,12 @@ BUILD 0.12.6 - PURCHASE ENTRY OPTIONS
 - Stock page includes a separate Manual Stock Add for opening/additional stock without a supplier ledger transaction. Use Purchase Entry when supplier payable and invoice records are required.
 - Bill attachment is archival only: automatic OCR/data extraction from bill photos/PDFs is not included.
 - This remains a prototype; test with sample data and take a backup before real transactions.
+
+
+BUILD 0.12.11 - PURCHASE BILL OCR
+- Purchase page can read invoice photos and PDFs using in-browser OCR (English print text), with up to five PDF pages.
+- OCR drafts editable multi-medicine purchase rows. The operator must confirm supplier, medicine master match, batch, expiry, quantity, free quantity and rate before saving.
+- Saving confirmed rows creates one purchase record per medicine and updates batch stock. Manual single-item purchase entry remains available.
+- Uploaded photo/PDF is processed for reading only and is not stored with the purchase. Existing archived billAttachment copies are removed from the local database on app update; the original files on the user's phone are not touched.
+- OCR accuracy depends on clear, straight, readable invoices. Verify every field before committing stock and supplier balances. OCR libraries load from public CDNs and therefore require internet access for OCR; ordinary manual entry remains available offline.
+- This feature is a convenience draft, not validated invoice extraction or certified pharmacy accounting software.
