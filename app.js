@@ -79,10 +79,13 @@ function parseOcrRows(text){
  const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page|gross|net|goods value|taxable value)\b/i;
  for(const line of lines){
   if(ignored.test(line))continue;
-  const expMatches=[...line.matchAll(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/gi)];if(!expMatches.length)continue;
+  // Expiry may be printed as MM/YY, MM-YY, MM/YYYY or compact MMYY.
+  const expMatches=[...line.matchAll(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b|\b(0[1-9]|1[0-2])(2\d)\b/gi)];
+  if(!expMatches.length)continue;
   const exp=expMatches[expMatches.length-1],previousExp=expMatches.length>1?expMatches[expMatches.length-2]:null;
   const rowStart=previousExp?previousExp.index+previousExp[0].length:0;
   const before=line.slice(rowStart,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
+  const expiryMonth=(exp[1]||exp[3]).padStart(2,'0'),expiryYear=exp[2]||exp[4];
   const tokens=before.split(/\s+/).filter(Boolean);if(tokens.length<3)continue;
   const batch=tokens[tokens.length-1].replace(/[^A-Z0-9/-]/gi,'');
   if(!/\d/.test(batch)||batch.length<3)continue;
@@ -91,9 +94,10 @@ function parseOcrRows(text){
   // they must never be silently misclassified as pack size.
   // MFG is a separate printed column on many distributor invoices.
   // Keep the printed manufacturer code exactly; do not invent a full company name.
-  const mfgCodes=['CARUS','IND','INTA','MAN','MANKI','MYCON','RAK','MIR','VIR','ZEN'];
+  const mfgCodes=['CARUS','IND','INTA','MAN','MANKI','MYCON','RAK','MIR','VIR','ZEN','USV','BLU','LUP','ERI','OAK','LAC','ME'];
   let mfgCode='';
-  if(tokens.length>=4&&/^\d{1,3}$/.test(tokens[0])&&/^\d{4,10}$/.test(tokens[1])&&mfgCodes.includes(tokens[2].toUpperCase()))mfgCode=tokens[2].toUpperCase();
+  if(tokens.length>=4&&/^\d{6,10}$/.test(tokens[0])&&mfgCodes.includes(tokens[1].toUpperCase()))mfgCode=tokens[1].toUpperCase();
+  else if(tokens.length>=4&&/^\d{1,3}$/.test(tokens[0])&&/^\d{4,10}$/.test(tokens[1])&&mfgCodes.includes(tokens[2].toUpperCase()))mfgCode=tokens[2].toUpperCase();
   let pack='',packParts=0;
   const lastToken=tokens[tokens.length-2]||'';
   const priorToken=tokens[tokens.length-3]||'';
@@ -109,11 +113,14 @@ function parseOcrRows(text){
    pack=lastToken;packParts=1;
   }else if(/^(?:TAB|AB)$/i.test(lastToken)){
    pack='TAB';packParts=1;
+  }else if(/^\d+(?:CAP|TAB|GM|G|ML)(?:\(\d+\))?$/i.test(lastToken)){
+   pack=lastToken.replace(/(CAP|TAB|GM|G|ML)/i,' $1');packParts=1;
   }else if(/^\d+\*\d+$/i.test(lastToken)){
    pack=lastToken;packParts=1;
   }
   let nameTokens=tokens.slice(0,-1-packParts);
   if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
+  else if(nameTokens.length>=3&&/^\d{6,10}$/.test(nameTokens[0])&&mfgCodes.includes(nameTokens[1].toUpperCase()))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
   while(nameTokens.length&&!/[A-Za-z]/.test(nameTokens[0]))nameTokens.shift();
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
@@ -137,7 +144,7 @@ function parseOcrRows(text){
   const extracted=extractOcrCompany(line,med?.company||'');
   const medicineName=med?.name||rawName;
   const company=extracted.company||mfgCode;
-  const expiry=exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2]);
+  const expiry=expiryMonth+'/'+(expiryYear.length===2?'20'+expiryYear:expiryYear);
   const row={medicineId:med?(med.id||med.name):'',medicineName,company,pack,batch,expiry,qty,free,mrp,rate,amount,sell:med?.sell||0,type:med?.type||'',sourceLine:line};
   const duplicate=out.find(old=>old.batch.toLowerCase()===batch.toLowerCase()&&old.expiry===expiry&&ocrNameSimilarity(old.medicineName,medicineName)>=.55);
   if(duplicate){
