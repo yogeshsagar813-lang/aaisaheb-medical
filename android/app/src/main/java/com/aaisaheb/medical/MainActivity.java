@@ -118,6 +118,8 @@ public class MainActivity extends Activity {
                 camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 camera.setClipData(ClipData.newRawUri("bill-photo", pendingCameraUri));
                 chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { camera });
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                chooser.setClipData(ClipData.newRawUri("bill-photo", pendingCameraUri));
             } catch (Exception cameraError) {
                 pendingCameraUri = null;
             }
