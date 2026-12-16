@@ -36,14 +36,50 @@ function parseInvoiceDate(t){
  return y+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0')
 }
 function matchMedicineInLine(line){const z=String(line).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();let best=null;for(const m of [...db.stockItems,...db.medicines]){const n=String(m.name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(n.length>2&&z.includes(n)&&(!best||n.length>best.n.length))best={m,n}}return best?.m||null}
+function normalizeOcrPack(value){
+ let p=String(value||'').trim().replace(/[|]/g,' ').replace(/\s+/g,' ');
+ const compact=p.replace(/\s+/g,'').toUpperCase();
+ let m=compact.match(/^(\d+(?:\.\d+)?)(ML|M|GM|G|KG|LTR|LIT|L)$/);
+ if(m){const unit={M:'ML',G:'GM',L:'LTR',LIT:'LTR'}[m[2]]||m[2];return m[1]+' '+unit}
+ return p;
+}
+function extractOcrCompany(name,knownCompany=''){
+ const source=String(name||'').trim();
+ if(knownCompany)return {company:String(knownCompany).trim(),name:source};
+ const rules=[
+  [/\b(BOEHRINGER\s+INGELHEIM|BOEHRINGER)\b/i,'Boehringer Ingelheim'],
+  [/\b(INDIAN\s+IMMUNOLOGICALS|IIL)\b/i,'Indian Immunologicals'],
+  [/\b(INTAS)\b/i,'Intas'],
+  [/\b(VIRBAC)\b/i,'Virbac'],
+  [/\b(ZOETIS)\b/i,'Zoetis'],
+  [/\b(MSD\s+ANIMAL\s+HEALTH|MSD)\b/i,'MSD Animal Health'],
+  [/\b(ELANCO)\b/i,'Elanco'],
+  [/\b(BAYER)\b/i,'Bayer'],
+  [/\b( HESTER\b|^HESTER\b)/i,'Hester Biosciences'],
+  [/\b(VENKYS)\b/i,'Venky’s'],
+  [/\b(ZYDUS)\b/i,'Zydus'],
+  [/\b(HIMALAYA)\b/i,'Himalaya'],
+  [/\b(AYURVET)\b/i,'Ayurvet'],
+  [/\b(ALIVIRA)\b/i,'Alivira'],
+  [/\b(SEQ(U|UE)ENT)\b/i,'SeQuent'],
+  [/\b(INDOVAX)\b/i,'Indovax'],
+  [/\b(BIOVET)\b/i,'Biovet']
+ ];
+ for(const [re,company] of rules){const match=source.match(re);if(match){const cleaned=source.replace(match[0],' ').replace(/\s+/g,' ').trim();return {company,name:cleaned||source}}}
+ return {company:'',name:source};
+}
+function ocrNameSimilarity(a,b){
+ const clean=x=>new Set(String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').split(/\s+/).filter(t=>t.length>1));
+ const aa=clean(a),bb=clean(b);if(!aa.size||!bb.size)return 0;
+ let common=0;for(const t of aa)if(bb.has(t))common++;
+ return common/(aa.size+bb.size-common);
+}
 function parseOcrRows(text){
- const lines=normalizeOcrText(text),out=[],seen=new Set();
+ const lines=normalizeOcrText(text),out=[];
  const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page|gross|net|goods value|taxable value)\b/i;
  for(const line of lines){
   if(ignored.test(line))continue;
   const expMatches=[...line.matchAll(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/gi)];if(!expMatches.length)continue;
-  // Some distributor PDFs print two copies of the item table side by side.
-  // Prefer the right-hand complete row when two expiries occur on one OCR line.
   const exp=expMatches[expMatches.length-1],previousExp=expMatches.length>1?expMatches[expMatches.length-2]:null;
   const rowStart=previousExp?previousExp.index+previousExp[0].length:0;
   const before=line.slice(rowStart,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
@@ -52,7 +88,7 @@ function parseOcrRows(text){
   if(!/\d/.test(batch)||batch.length<3)continue;
   let packParts=1;
   if(tokens.length>=3&&/^(?:ML|M|GM|G|TAB|CAP|BO|LI|L|KG|PCS)$/i.test(tokens[tokens.length-2]))packParts=2;
-  const pack=tokens.slice(-1-packParts,-1).join(' ');
+  let pack=normalizeOcrPack(tokens.slice(-1-packParts,-1).join(' '));
   let nameTokens=tokens.slice(0,-1-packParts);
   if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
@@ -63,12 +99,7 @@ function parseOcrRows(text){
   let mrp=0,qty=0,free=0,rate=0,amount=0;
   const closeAmount=(q,p,a)=>Number.isInteger(q)&&q>0&&p>0&&a>0&&Math.abs(q*p-a)<=Math.max(.08,a*.003);
   if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5);if(!closeAmount(qty,rate,amount)&&qty>0&&amount>0){const derived=amount/qty;rate=derived>0&&derived<=mrp?Number(derived.toFixed(2)):0}}
-  else if(nums.length>=5){
-   const [m,q,n2,n3,n4]=nums;
-   if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}
-   else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}
-   else if(q>0&&n3>0&&n3/q<=m&&n2>50){mrp=m;qty=q;free=0;rate=Number((n3/q).toFixed(2));amount=n3}
-  }
+  else if(nums.length>=5){const [m,q,n2,n3,n4]=nums;if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}else if(q>0&&n3>0&&n3/q<=m&&n2>50){mrp=m;qty=q;free=0;rate=Number((n3/q).toFixed(2));amount=n3}}
   else if(nums.length===4){const [q,m,p,a]=nums;if(closeAmount(q,p,a)){qty=q;mrp=m;rate=p;amount=a}}
   if(!(qty>0&&qty<=100000))qty=0;
   if(!(free>=0&&free<=100000)||free>qty)free=0;
@@ -76,10 +107,20 @@ function parseOcrRows(text){
   if(!(rate>0&&rate<1000000))rate=0;
   if(!(amount>0&&amount<10000000))amount=0;
   const med=matchMedicineInLine(rawName+' '+line);
+  const extracted=extractOcrCompany(rawName,med?.company||'');
+  const medicineName=med?.name||extracted.name;
+  const company=extracted.company;
   const expiry=exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2]);
-  const key=rawName.toLowerCase()+'|'+batch.toLowerCase()+'|'+expiry;
-  if(seen.has(key))continue;seen.add(key);
-  out.push({medicineId:med?(med.id||med.name):'',medicineName:med?.name||rawName,company:med?.company||'',pack,batch,expiry,qty,free,mrp,rate,amount,sell:med?.sell||0,type:med?.type||'',sourceLine:line});
+  const row={medicineId:med?(med.id||med.name):'',medicineName,company,pack,batch,expiry,qty,free,mrp,rate,amount,sell:med?.sell||0,type:med?.type||'',sourceLine:line};
+  const duplicate=out.find(old=>old.batch.toLowerCase()===batch.toLowerCase()&&old.expiry===expiry&&ocrNameSimilarity(old.medicineName,medicineName)>=.55);
+  if(duplicate){
+   const score=x=>[x.medicineName,x.company,x.pack,x.qty,x.mrp,x.rate,x.amount].filter(v=>v!==''&&v!==0&&v!=null).length;
+   if(score(row)>score(duplicate)){Object.assign(duplicate,row)}
+   else for(const k of ['company','pack','qty','free','mrp','rate','amount','sell'])if((duplicate[k]===''||duplicate[k]===0)&&row[k])duplicate[k]=row[k];
+   duplicate.sourceLine=duplicate.sourceLine===line?line:duplicate.sourceLine+'\n[दुसरी OCR ओळ] '+line;
+   continue;
+  }
+  out.push(row);
  }
  return out.slice(0,60)
 }
