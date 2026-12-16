@@ -119,8 +119,15 @@ function parseOcrRows(text){
    pack=lastToken;packParts=1;
   }
   let nameTokens=tokens.slice(0,-1-packParts);
-  if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
-  else if(nameTokens.length>=3&&/^\d{6,10}$/.test(nameTokens[0])&&mfgCodes.includes(nameTokens[1].toUpperCase()))nameTokens=nameTokens.slice(3);
+  // Invoice table prefix: HSN | Mfr | GST | S.DIS | P.DIS.
+  // HSN is not a medicine field for our purchase entry; remove it and keep Mfr as MFG.
+  if(nameTokens.length>=3&&/^\d{6,10}$/.test(nameTokens[0])&&mfgCodes.includes(nameTokens[1].toUpperCase())){
+   if(!mfgCode)mfgCode=nameTokens[1].toUpperCase();
+   nameTokens=nameTokens.slice(3);
+  }else if(nameTokens.length>=3&&/^\d{6,10}$/.test(nameTokens[0])&&/^[A-Z]{2,8}$/.test(nameTokens[1])&&/^\d{1,2}(?:\.\d+)?$/.test(nameTokens[2])){
+   if(!mfgCode)mfgCode=nameTokens[1].toUpperCase();
+   nameTokens=nameTokens.slice(3);
+  }else if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
   while(nameTokens.length&&!/[A-Za-z]/.test(nameTokens[0]))nameTokens.shift();
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
