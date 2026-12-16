@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         if (android.os.Build.VERSION.SDK_INT >= 24) {
             ServiceWorkerController.getInstance().getServiceWorkerWebSettings().setAllowContentAccess(true);
