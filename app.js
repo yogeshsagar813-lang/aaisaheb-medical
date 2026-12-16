@@ -50,14 +50,14 @@ function parseOcrRows(text){
   if(tokens.length>=3&&/^(?:ML|M|GM|G|TAB|CAP|BO|LI|L|KG|PCS)$/i.test(tokens[tokens.length-2]))packParts=2;
   const pack=tokens.slice(-1-packParts,-1).join(' ');
   let nameTokens=tokens.slice(0,-1-packParts);
-  if(nameTokens.length>=3&&/^\d{1,3}$/.test(nameTokens[0])&&/^\d{4,8}$/.test(nameTokens[1]))nameTokens=nameTokens.slice(3);
+  if(nameTokens.length>=3&&/^\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
   if(rawName.length<3||!/[A-Za-z]/.test(rawName))continue;
   const nums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
   let mrp=0,qty=0,free=0,rate=0,amount=0;
   const closeAmount=(q,p,a)=>Number.isInteger(q)&&q>0&&p>0&&a>0&&Math.abs(q*p-a)<=Math.max(.08,a*.003);
-  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5)}
+  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5);if(!closeAmount(qty,rate,amount)&&qty>0&&amount>0){const derived=amount/qty;rate=derived>0&&derived<=mrp?Number(derived.toFixed(2)):0}}
   else if(nums.length>=5){
    const [m,q,n2,n3,n4]=nums;
    if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}
