@@ -38,41 +38,40 @@ function parseInvoiceDate(t){
 function matchMedicineInLine(line){const z=String(line).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();let best=null;for(const m of db.stockItems){const n=String(m.name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(n.length>2&&z.includes(n)&&(!best||n.length>best.n.length))best={m,n}}return best?.m||null}
 function parseOcrRows(text){
  const lines=normalizeOcrText(text),out=[],seen=new Set();
- const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page)\b/i;
+ const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page|gross|net|goods value|taxable value)\\b/i;
  for(const line of lines){
   if(ignored.test(line))continue;
-  const exp=line.match(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/i);if(!exp)continue;
+  const exp=line.match(/\\b(0?[1-9]|1[0-2])[\\/.-](20\\d{2}|\\d{2})\\b/i);if(!exp)continue;
   const before=line.slice(0,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
-  const tokens=before.split(/\s+/).filter(Boolean);if(tokens.length<2)continue;
+  const tokens=before.split(/\\s+/).filter(Boolean);if(tokens.length<2)continue;
   const batch=tokens[tokens.length-1].replace(/[^A-Z0-9/-]/gi,'');
-  if(!/[A-Z0-9]/i.test(batch)||!/\d/.test(batch)||batch.length<4)continue;
-  const packIndex=tokens.findIndex(x=>/\d+\s*(?:TAB|CAP|CAPS|GM|G|ML|VIAL|瓶)\b/i.test(x));
+  if(!/\\d/.test(batch)||batch.length<3)continue;
+  const packIndex=tokens.findIndex(x=>/^\\d+(?:\\*\\d+)?(?:ML|M|GM|G|TAB|CAP|BO|LI|L|KG|PCS)?$/i.test(x));
   const nameTokens=packIndex>=0?tokens.slice(0,packIndex):tokens.slice(0,-1);
-  const rawName=nameTokens.join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
-  if(rawName.length<3||!/[\p{L}]/u.test(rawName))continue;
-  const tailNums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
-  let qty=0,rate=0;
-  // Never map arbitrary OCR numbers to Qty/Rate. Accept only a complete
-  // Qty, MRP, PTR, Amount quartet whose arithmetic agrees.
-  if(tailNums.length===4){
-   const [q,mrp,ptr,amount]=tailNums;
-   if(Number.isInteger(q)&&q>0&&q<=100000&&mrp>0&&ptr>0&&amount>0&&Math.abs((q*ptr)-amount)<=Math.max(0.06,amount*0.002)){
-    qty=q;rate=ptr;
-   }
-  }
-  if(!Number.isFinite(qty)||qty<0||qty>100000)qty=0;
-  if(!Number.isFinite(rate)||rate<0)rate=0;
+  const rawName=nameTokens.filter(x=>!/^\\d{4,}$/.test(x)&&!/^(?:2309|3004|30042019|30049066|30049085|23099010|23099090)$/i.test(x)).join(' ').replace(/^[\\d.,-]+|[\\d.,-]+$/g,'').trim();
+  if(rawName.length<3||!/[\\p{L}]/u.test(rawName))continue;
+  const nums=[...after.matchAll(/\\b\\d+(?:\\.\\d{1,2})?\\b/g)].map(x=>Number(x[0]));
+  let mrp=0,qty=0,free=0,rate=0,amount=0;
+  // Common distributor row: MRP, Qty, Free, Rate, Amount, Discount, GST%.
+  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5)}
+  else if(nums.length===6){[mrp,qty,free,rate,amount]=nums}
+  else if(nums.length===4){const [q,m,p,a]=nums;if(Number.isInteger(q)&&Math.abs(q*p-a)<=Math.max(.06,a*.002)){qty=q;mrp=m;rate=p;amount=a}}
+  if(!(qty>0&&qty<=100000))qty=0;
+  if(!(free>=0&&free<=100000))free=0;
+  if(!(mrp>0&&mrp<1000000))mrp=0;
+  if(!(rate>0&&rate<1000000))rate=0;
+  if(!(amount>0&&amount<10000000))amount=0;
   const med=matchMedicineInLine(rawName+' '+line);
   const expiry=exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2]);
-  const key=(med?.id||med?.name||rawName).toLowerCase()+'|'+batch.toLowerCase()+'|'+expiry;
+  const key=rawName.toLowerCase()+'|'+batch.toLowerCase()+'|'+expiry;
   if(seen.has(key))continue;seen.add(key);
-  out.push({medicineId:med?(med.id||med.name):'',medicineName:med?.name||rawName,batch,expiry,qty,free:0,rate,sell:med?.sell||0,type:med?.type||'Human',sourceLine:line})
+  out.push({medicineId:med?(med.id||med.name):'',medicineName:med?.name||rawName,pack:packIndex>=0?tokens[packIndex]:'',batch,expiry,qty,free,mrp,rate,amount,sell:med?.sell||0,type:med?.type||'Veterinary',sourceLine:line})
  }
- return out.slice(0,40)
+ return out.slice(0,60)
 }
 function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
- box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>OCR ने ओळखलेले औषधाचे नाव (तपासा)</label><input data-k="medicineName" value="'+esc(r.medicineName||'')+'" placeholder="औषधाचे नाव"><div class="muted">हे औषध Purchase Stock मध्ये स्वतंत्रपणे नोंदवले जाईल. Medicine Master मध्ये Add करण्याची गरज नाही.</div><label>प्रकार</label><select data-k="type"><option value="Human">Human</option><option value="Veterinary">Veterinary</option></select><div class="grid"><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>Qty (strips)</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
+ box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>OCR ने ओळखलेले औषधाचे नाव (तपासा)</label><input data-k="medicineName" value="'+esc(r.medicineName||'')+'" placeholder="औषधाचे नाव"><div class="muted">हे औषध Purchase Stock मध्ये स्वतंत्रपणे नोंदवले जाईल. Medicine Master मध्ये Add करण्याची गरज नाही.</div><label>प्रकार</label><select data-k="type"><option value="Human">Human</option><option value="Veterinary">Veterinary</option></select><div class="grid"><div><label>Pack</label><input data-k="pack" value="'+esc(r.pack||'')+'"></div><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>MRP</label><input data-k="mrp" type="number" min="0" step=".01" value="'+(r.mrp||'')+'"></div><div><label>Qty</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate / PTR</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Amount (बिलाप्रमाणे)</label><input data-k="amount" type="number" min="0" step=".01" value="'+(r.amount||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
  purchaseDraftRows.forEach((r,i)=>{const el=box.querySelector('[data-ocr-row="'+i+'"]');const type=el?.querySelector('[data-k="type"]');if(type)type.value=r.type||'Human';el?.querySelectorAll('[data-k]').forEach(inp=>inp.addEventListener('input',()=>{r[inp.dataset.k]=inp.type==='number'?Number(inp.value):inp.value}))});
  box.querySelectorAll('[data-ocr-remove]').forEach(b=>b.onclick=()=>{purchaseDraftRows.splice(+b.dataset.ocrRemove,1);renderPurchaseDraft()})
 }
@@ -92,11 +91,11 @@ $('savePurchase').onclick=()=>{const i=+$('pMed').value,m=db.stockItems[i],qty=+
 function addPurchaseRecords(rows,sp,mode,paidTotal){
  const valid=rows.filter(r=>r.m&&r.qty>0&&String(r.batch||'').trim()&&String(r.expiry||'').trim());if(!valid.length){alert('किमान एक औषध निवडा आणि Batch, Expiry, Qty भरा.');return false}if(valid.length!==rows.length){alert('काही औषधांची माहिती अपूर्ण आहे. प्रत्येक ओळ तपासा.');return false}
  const total=valid.reduce((a,r)=>a+(+r.qty||0)*(+r.rate||0),0);if(paidTotal<0||paidTotal>total+.009){alert('पेमेंट रक्कम एकूण खरेदीपेक्षा जास्त आहे.');return false}let remaining=paidTotal;const added=[],addedItems=[];
- for(const r of valid){const m=r.m;m.id=m.id||m.name;if(!db.stockItems.some(x=>(x.id||x.name)===m.id)){db.stockItems.push(m);addedItems.push(m)}const amount=(+r.qty||0)*(+r.rate||0),rowPaid=mode==='Cash'||mode==='UPI'?amount:(mode==='Credit'?0:Math.min(remaining,amount));remaining=Math.max(0,remaining-rowPaid);const p={id:'purchase-'+Date.now()+'-'+Math.random().toString(16).slice(2),supplier:sp.name,supplierId:sp.id||sp.name,bill:$('pBill').value.trim(),date:$('pDate').value,medicine:m.name,batch:String(r.batch).trim(),expiry:String(r.expiry).trim(),qty:+r.qty,free:+r.free||0,rate:+r.rate||0,sell:+r.sell||0,paymentMode:mode,paidAtPurchase:+rowPaid.toFixed(2)};
+ for(const r of valid){const m=r.m;m.id=m.id||m.name;if(!db.stockItems.some(x=>(x.id||x.name)===m.id)){db.stockItems.push(m);addedItems.push(m)}const amount=(+r.qty||0)*(+r.rate||0),rowPaid=mode==='Cash'||mode==='UPI'?amount:(mode==='Credit'?0:Math.min(remaining,amount));remaining=Math.max(0,remaining-rowPaid);const p={id:'purchase-'+Date.now()+'-'+Math.random().toString(16).slice(2),supplier:sp.name,supplierId:sp.id||sp.name,bill:$('pBill').value.trim(),date:$('pDate').value,medicine:m.name,batch:String(r.batch).trim(),expiry:String(r.expiry).trim(),qty:+r.qty,free:+r.free||0,rate:+r.rate||0,mrp:+r.mrp||0,amount:+r.amount||((+r.qty||0)*(+r.rate||0)),pack:String(r.pack||''),sell:+r.sell||0,paymentMode:mode,paidAtPurchase:+rowPaid.toFixed(2)};
  const existing=db.batches.find(b=>b.medicineId===m.id&&b.batch===p.batch&&b.expiry===p.expiry);if(existing){const oldQty=existing.qty;existing.qty+=p.qty+p.free;added.push({p,existing,oldQty})}else{const batch={id:'batch-'+Date.now()+'-'+Math.random().toString(16).slice(2),medicineId:m.id,medicine:m.name,batch:p.batch,expiry:p.expiry,qty:p.qty+p.free,createdAt:new Date().toISOString(),source:'Purchase',supplierId:p.supplierId,supplier:p.supplier,bill:p.bill,rate:p.rate};db.batches.push(batch);added.push({p,batch})}m.batch=p.batch;m.expiry=p.expiry;m.buy=p.rate;m.sell=p.sell;db.purchases.push(p)}
  if(!save()){for(const x of added.slice().reverse()){db.purchases.pop();if(x.existing)x.existing.qty=x.oldQty;else{const n=db.batches.indexOf(x.batch);if(n>=0)db.batches.splice(n,1)}}for(const m of addedItems){const i=db.stockItems.indexOf(m);if(i>=0)db.stockItems.splice(i,1)}return false}render();alert(valid.length+' औषधांची Purchase नोंद झाली आणि Stock अपडेट झाला. मूळ फोटो/PDF अॅपमध्ये साठवलेला नाही.');return true
 }
-$('pSaveOcrPurchase')?.addEventListener('click',()=>{const sp=db.suppliers[+$('pSupplier').value];if(!sp)return alert('Supplier निवडा. बिलातून Supplier ओळखला नसेल तर स्वतः निवडा किंवा New Supplier Add करा.');const pendingItems=new Map();const rows=purchaseDraftRows.map(r=>{const name=String(r.medicineName||'').trim(),key=name.toLowerCase();let m=db.stockItems.find(x=>String(x.name||'').trim().toLowerCase()===key)||pendingItems.get(key);if(!m&&name){m={id:'item-'+Date.now()+'-'+Math.random().toString(16).slice(2),name,type:r.type||'Human',units:1,buy:+r.rate||0,sell:+r.sell||0,source:'Purchase'};pendingItems.set(key,m)}if(m&&r.type)m.type=r.type;return {...r,m}});if(rows.some(r=>!r.medicineName||!r.medicineName.trim()))return alert('प्रत्येक औषधाचे नाव तपासा.');if(rows.some(r=>!r.batch||!r.expiry||!r.qty||!r.rate))return alert('प्रत्येक औषधाचे Batch, Expiry, Qty आणि Rate तपासा.');const mode=$('pPayMode').value,total=rows.reduce((a,r)=>a+r.qty*r.rate,0),paid=mode==='Cash'||mode==='UPI'?total:(mode==='Credit'?0:(+$('pPaid').value||0));if(mode==='Partial'&&paid<=0&&total>0)return alert('Partial पेमेंटची रक्कम भरा.');if(!addPurchaseRecords(rows,sp,mode,paid))return;purchaseDraftRows=[];$('pOcrReview').classList.add('hidden');$('pBillPhoto').value='';$('pBillPdf').value='';$('pBillAttachmentName').textContent='बिल निवडलेले नाही';$('pOcrStatus').textContent=''});
+$('pSaveOcrPurchase')?.addEventListener('click',()=>{const sp=db.suppliers[+$('pSupplier').value];if(!sp)return alert('Supplier निवडा. बिलातून Supplier ओळखला नसेल तर स्वतः निवडा किंवा New Supplier Add करा.');const pendingItems=new Map();const rows=purchaseDraftRows.map(r=>{const name=String(r.medicineName||'').trim(),key=name.toLowerCase();let m=db.stockItems.find(x=>String(x.name||'').trim().toLowerCase()===key)||pendingItems.get(key);if(!m&&name){m={id:'item-'+Date.now()+'-'+Math.random().toString(16).slice(2),name,type:r.type||'Human',units:1,buy:+r.rate||0,sell:+r.sell||0,source:'Purchase'};pendingItems.set(key,m)}if(m&&r.type)m.type=r.type;return {...r,m}});if(rows.some(r=>!r.medicineName||!r.medicineName.trim()))return alert('प्रत्येक औषधाचे नाव तपासा.');if(rows.some(r=>!r.batch||!r.expiry||!r.qty||!r.rate))return alert('प्रत्येक औषधाचे Batch, Expiry, Qty आणि Rate तपासा.');const mode=$('pPayMode').value,total=rows.reduce((a,r)=>a+(Number(r.amount)>0?Number(r.amount):r.qty*r.rate),0),paid=mode==='Cash'||mode==='UPI'?total:(mode==='Credit'?0:(+$('pPaid').value||0));if(mode==='Partial'&&paid<=0&&total>0)return alert('Partial पेमेंटची रक्कम भरा.');if(!addPurchaseRecords(rows,sp,mode,paid))return;purchaseDraftRows=[];$('pOcrReview').classList.add('hidden');$('pBillPhoto').value='';$('pBillPdf').value='';$('pBillAttachmentName').textContent='बिल निवडलेले नाही';$('pOcrStatus').textContent=''});
 $('saveManualStock')?.addEventListener('click',()=>{const m=db.stockItems[+$('stockAddMed').value],qty=+$('stockAddQty').value,batch=$('stockAddBatch').value.trim(),expiry=$('stockAddExpiry').value.trim();if(!m||qty<=0||!batch||!expiry)return alert('Medicine, Batch, Expiry आणि Quantity भरा.');m.id=m.id||m.name;const existing=db.batches.find(b=>b.medicineId===m.id&&b.batch===batch&&b.expiry===expiry);if(existing)existing.qty+=qty;else db.batches.push({id:'batch-'+Date.now()+'-'+Math.random().toString(16).slice(2),medicineId:m.id,medicine:m.name,batch,expiry,qty,createdAt:new Date().toISOString(),source:'Manual Stock Add'});if($('stockAddRate').value)m.buy=+$('stockAddRate').value;if(!save())return;['stockAddQty','stockAddBatch','stockAddExpiry','stockAddRate'].forEach(id=>$(id).value='');$('stockAddMed').value='';render();alert('Manual Stock Add झाला.')});
 function renderPurchaseFiles(){const el=$('purchaseHistoryList');if(!el)return;el.innerHTML=db.purchases.slice().reverse().map(p=>'<div class="medicine-result"><b>'+esc(p.supplier||'Supplier')+' • '+esc(p.bill||'Bill No. नाही')+'</b><div class="muted">'+esc(p.date||'')+' • '+esc(p.medicine||'')+' • Batch '+esc(p.batch||'')+' • Expiry '+esc(p.expiry||'')+'</div><div class="muted">Qty '+(+p.qty||0)+' + Free '+(+p.free||0)+' • Rate '+money(p.rate)+'</div></div>').join('')||'<p class="muted">Purchase नोंदी उपलब्ध नाहीत.</p>'}
 const renderBeforePurchaseFiles=render;render=function(){renderBeforePurchaseFiles();renderPurchaseFiles()};
