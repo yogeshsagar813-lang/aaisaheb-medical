@@ -50,7 +50,7 @@ function parseOcrRows(text){
   if(tokens.length>=3&&/^(?:ML|M|GM|G|TAB|CAP|BO|LI|L|KG|PCS)$/i.test(tokens[tokens.length-2]))packParts=2;
   const pack=tokens.slice(-1-packParts,-1).join(' ');
   let nameTokens=tokens.slice(0,-1-packParts);
-  if(nameTokens.length>=3&&/^\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
+  if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
   if(rawName.length<3||!/[A-Za-z]/.test(rawName))continue;
@@ -62,10 +62,11 @@ function parseOcrRows(text){
    const [m,q,n2,n3,n4]=nums;
    if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}
    else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}
+   else if(q>0&&n3>0&&n3/q<=m&&n2>50){mrp=m;qty=q;free=0;rate=Number((n3/q).toFixed(2));amount=n3}
   }
   else if(nums.length===4){const [q,m,p,a]=nums;if(closeAmount(q,p,a)){qty=q;mrp=m;rate=p;amount=a}}
   if(!(qty>0&&qty<=100000))qty=0;
-  if(!(free>=0&&free<=100000))free=0;
+  if(!(free>=0&&free<=100000)||free>qty)free=0;
   if(!(mrp>0&&mrp<1000000))mrp=0;
   if(!(rate>0&&rate<1000000))rate=0;
   if(!(amount>0&&amount<10000000))amount=0;
