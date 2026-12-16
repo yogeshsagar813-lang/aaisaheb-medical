@@ -27,20 +27,44 @@ $('pMed').onchange=()=>{let m=db.medicines[+$('pMed').value];if(m){$('pRate').va
 let purchaseDraftRows=[];
 function purchaseFile(){return $('pBillPhoto')?.files?.[0]||$('pBillPdf')?.files?.[0]||null}
 function normalizeOcrText(t){return String(t||'').replace(/\r/g,'').replace(/[|]/g,' ').replace(/[ \t]+/g,' ').split('\n').map(x=>x.trim()).filter(Boolean)}
-function parseInvoiceDate(t){let m=String(t).match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):''}
-function matchMedicineInLine(line){const z=String(line).toLowerCase();let best=null;for(const m of db.medicines){const n=String(m.name||'').toLowerCase().trim();if(n.length>2&&z.includes(n)&&(!best||n.length>best.n.length))best={m,n}}return best?.m||null}
+function parseInvoiceDate(t){
+ const m=String(t||'').match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);if(!m)return '';
+ let a=+m[1],b=+m[2],y=+m[3],day,month;
+ if(a>12&&b<=12){day=a;month=b}else if(b>12&&a<=12){month=a;day=b}else{day=a;month=b}
+ if(month<1||month>12||day<1||day>31)return '';
+ const d=new Date(Date.UTC(y,month-1,day));if(d.getUTCFullYear()!==y||d.getUTCMonth()!==month-1||d.getUTCDate()!==day)return '';
+ return y+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0')
+}
+function matchMedicineInLine(line){const z=String(line).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();let best=null;for(const m of db.medicines){const n=String(m.name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(n.length>2&&z.includes(n)&&(!best||n.length>best.n.length))best={m,n}}return best?.m||null}
 function parseOcrRows(text){
- const lines=normalizeOcrText(text),out=[];
+ const lines=normalizeOcrText(text),out=[],seen=new Set();
+ const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page)\b/i;
  for(const line of lines){
-  if(/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill no|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks)/i.test(line))continue;
-  const med=matchMedicineInLine(line),exp=line.match(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/);
-  const nums=[...line.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>({v:+x[0],raw:x[0],at:x.index}));
-  if(!med&&!exp&&nums.length<3)continue;
-  let batch='';for(const tok of line.split(/\s+/)){if(/[A-Z]/i.test(tok)&&/\d/.test(tok)&&tok.length>=4&&!/^(HSN|GST|CGST|SGST|IGST)$/i.test(tok)&&!/\d{1,2}[\/.-]\d{2,4}/.test(tok)){batch=tok.replace(/[^A-Z0-9/-]/gi,'');break}}
-  let qty=0,rate=0,free=0;if(nums.length>=3){qty=Math.max(0,Math.floor(nums[nums.length-3].v));rate=nums[nums.length-2].v;if(nums.length>=4&&Number.isInteger(nums[nums.length-4].v)&&nums[nums.length-4].v<100)free=Math.max(0,Math.floor(nums[nums.length-4].v))}
-  const name=med?.name||line.replace(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/g,' ').replace(/\b[A-Z0-9/-]*\d[A-Z0-9/-]*\b/g,' ').replace(/\b\d+(?:\.\d{1,2})?\b/g,' ').replace(/\s+/g,' ').trim();
-  out.push({medicineId:med?(med.id||med.name):'',medicineName:name||'',batch,expiry:exp?(exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2])):'',qty,free,rate,sell:med?.sell||0,sourceLine:line});
- }return out.slice(0,40)
+  if(ignored.test(line))continue;
+  const exp=line.match(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/i);if(!exp)continue;
+  const before=line.slice(0,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
+  const tokens=before.split(/\s+/).filter(Boolean);if(tokens.length<2)continue;
+  const batch=tokens[tokens.length-1].replace(/[^A-Z0-9/-]/gi,'');
+  if(!/[A-Z0-9]/i.test(batch)||!/\d/.test(batch)||batch.length<4)continue;
+  const packIndex=tokens.findIndex(x=>/\d+\s*(?:TAB|CAP|CAPS|GM|G|ML|VIAL|瓶)\b/i.test(x));
+  const nameTokens=packIndex>=0?tokens.slice(0,packIndex):tokens.slice(0,-1);
+  const rawName=nameTokens.join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
+  if(rawName.length<3||!/[\p{L}]/u.test(rawName))continue;
+  const tailNums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
+  let qty=0,rate=0;
+  // Bill columns are expected as Qty, MRP, PTR, Amount. If Qty is absent,
+  // leave it blank for the user instead of guessing from Amount/PTR.
+  if(tailNums.length>=4){qty=Math.floor(tailNums[tailNums.length-4]);rate=tailNums[tailNums.length-2]}
+  else if(tailNums.length===3){rate=tailNums[1]}
+  if(!Number.isFinite(qty)||qty<0||qty>100000)qty=0;
+  if(!Number.isFinite(rate)||rate<0)rate=0;
+  const med=matchMedicineInLine(rawName+' '+line);
+  const expiry=exp[1].padStart(2,'0')+'/'+(exp[2].length===2?'20'+exp[2]:exp[2]);
+  const key=(med?.id||med?.name||rawName).toLowerCase()+'|'+batch.toLowerCase()+'|'+expiry;
+  if(seen.has(key))continue;seen.add(key);
+  out.push({medicineId:med?(med.id||med.name):'',medicineName:med?.name||rawName,batch,expiry,qty,free:0,rate,sell:med?.sell||0,sourceLine:line})
+ }
+ return out.slice(0,40)
 }
 function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
