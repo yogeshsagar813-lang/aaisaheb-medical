@@ -7,6 +7,7 @@ function ensureBatches(){if(!Array.isArray(db.batches))db.batches=[];for(const m
 const supplierByName=new Map((db.suppliers||[]).map(s=>[String(s.name||'').trim().toLowerCase(),String(s.id||s.name||'').trim()]));
 for(const p of db.purchases){if(!p.supplierId){const sid=supplierByName.get(String(p.supplier||'').trim().toLowerCase());if(sid)p.supplierId=sid;}}
 for(const x of db.supplierPayments){if(!x.supplierId){const sid=supplierByName.get(String(x.supplier||'').trim().toLowerCase());if(sid)x.supplierId=sid;}}
+for(const p of db.purchases){if(p&&p.billAttachment)delete p.billAttachment}
 save();
 function medicineType(m){return String(m&&m.type||'Human').trim().toLowerCase()==='veterinary'?'Veterinary':'Human'}
 function options(){const selected=$('pSupplier').value;$('pSupplier').innerHTML='<option value="">Supplier निवडा</option>'+db.suppliers.map((s,i)=>`<option value="${i}">${esc(s.name)} • ${esc(s.mobile||'')}</option>`).join('');if(selected!==''&&db.suppliers[selected])$('pSupplier').value=selected;if($('paySupplier'))$('paySupplier').innerHTML='<option value="">Supplier निवडा</option>'+db.suppliers.map(s=>`<option value="${esc(s.id||s.name)}">${esc(s.name)}</option>`).join('');$('pMed').innerHTML='<option value="">Medicine निवडा</option>'+db.medicines.map((m,i)=>`<option value="${i}">${esc(m.name)}</option>`).join('');if($('stockAddMed'))$('stockAddMed').innerHTML='<option value="">Medicine निवडा</option>'+db.medicines.map((m,i)=>`<option value="${i}">${esc(m.name)}</option>`).join('') }
