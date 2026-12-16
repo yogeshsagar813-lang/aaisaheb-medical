@@ -15,9 +15,15 @@ import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.content.ClipData;
 
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.IOException;
+
 public class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private Uri pendingCameraUri;
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
     private static final String APP_URL = "https://yogeshsagar813-lang.github.io/aaisaheb-medical/";
 
@@ -49,8 +55,7 @@ public class MainActivity extends Activity {
                 filePathCallback = callback;
 
                 try {
-                    Intent fileIntent = params.createIntent();
-                    launchFilePicker(fileIntent);
+                    launchFilePicker(params.createIntent(), params);
                     return true;
                 } catch (Exception firstError) {
                     // Some Android file providers do not handle the WebView-created intent.
@@ -70,11 +75,12 @@ public class MainActivity extends Activity {
                         }
                         fallback.setType(mime);
                         if (types != null && types.length > 1) fallback.putExtra(Intent.EXTRA_MIME_TYPES, types);
-                        launchFilePicker(fallback);
+                        launchFilePicker(fallback, params);
                         return true;
                     } catch (Exception fallbackError) {
                         ValueCallback<Uri[]> pending = filePathCallback;
                         filePathCallback = null;
+                        pendingCameraUri = null;
                         if (pending != null) pending.onReceiveValue(null);
                         return false;
                     }
@@ -100,10 +106,43 @@ public class MainActivity extends Activity {
         webView.loadUrl(APP_URL);
     }
 
-    private void launchFilePicker(Intent intent) throws ActivityNotFoundException {
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        Intent chooser = Intent.createChooser(intent, "बिलाचा फोटो किंवा PDF निवडा");
+    private void launchFilePicker(Intent fileIntent, FileChooserParams params) throws Exception {
+        fileIntent.addCategory(Intent.CATEGORY_OPENABLE);
+        Intent chooser = Intent.createChooser(fileIntent, "बिलाचा फोटो किंवा PDF निवडा");
+
+        if (params.isCaptureEnabled() && acceptsImage(params.getAcceptTypes())) {
+            try {
+                pendingCameraUri = createCameraImageUri();
+                Intent camera = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                camera.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+                camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                camera.setClipData(ClipData.newRawUri("bill-photo", pendingCameraUri));
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { camera });
+            } catch (Exception cameraError) {
+                pendingCameraUri = null;
+            }
+        } else {
+            pendingCameraUri = null;
+        }
+
         startActivityForResult(chooser, FILE_CHOOSER_REQUEST_CODE);
+    }
+
+    private boolean acceptsImage(String[] types) {
+        if (types == null) return false;
+        for (String type : types) {
+            if (type != null && type.toLowerCase().startsWith("image/")) return true;
+        }
+        return false;
+    }
+
+    private Uri createCameraImageUri() throws IOException {
+        File directory = new File(getCacheDir(), "camera");
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new IOException("Could not create camera cache directory");
+        }
+        File image = File.createTempFile("aaisaheb_bill_", ".jpg", directory);
+        return FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", image);
     }
 
     @Override
@@ -112,20 +151,24 @@ public class MainActivity extends Activity {
         if (requestCode != FILE_CHOOSER_REQUEST_CODE || filePathCallback == null) return;
 
         Uri[] results = null;
-        if (resultCode == Activity.RESULT_OK && data != null) {
-            results = FileChooserParams.parseResult(resultCode, data);
-            if ((results == null || results.length == 0) && data.getClipData() != null) {
+        if (resultCode == Activity.RESULT_OK) {
+            if (data != null) results = FileChooserParams.parseResult(resultCode, data);
+            if ((results == null || results.length == 0) && data != null && data.getClipData() != null) {
                 ClipData clip = data.getClipData();
                 results = new Uri[clip.getItemCount()];
                 for (int i = 0; i < clip.getItemCount(); i++) results[i] = clip.getItemAt(i).getUri();
             }
-            if ((results == null || results.length == 0) && data.getData() != null) {
+            if ((results == null || results.length == 0) && data != null && data.getData() != null) {
                 results = new Uri[] { data.getData() };
+            }
+            if ((results == null || results.length == 0) && pendingCameraUri != null) {
+                results = new Uri[] { pendingCameraUri };
             }
         }
 
         ValueCallback<Uri[]> callback = filePathCallback;
         filePathCallback = null;
+        pendingCameraUri = null;
         callback.onReceiveValue(results);
     }
 
@@ -135,6 +178,7 @@ public class MainActivity extends Activity {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;
         }
+        pendingCameraUri = null;
         if (webView != null) {
             webView.destroy();
             webView = null;
