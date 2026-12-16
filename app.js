@@ -41,8 +41,12 @@ function parseOcrRows(text){
  const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page|gross|net|goods value|taxable value)\b/i;
  for(const line of lines){
   if(ignored.test(line))continue;
-  const exp=line.match(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/i);if(!exp)continue;
-  const before=line.slice(0,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
+  const expMatches=[...line.matchAll(/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b/gi)];if(!expMatches.length)continue;
+  // Some distributor PDFs print two copies of the item table side by side.
+  // Prefer the right-hand complete row when two expiries occur on one OCR line.
+  const exp=expMatches[expMatches.length-1],previousExp=expMatches.length>1?expMatches[expMatches.length-2]:null;
+  const rowStart=previousExp?previousExp.index+previousExp[0].length:0;
+  const before=line.slice(rowStart,exp.index).trim(),after=line.slice(exp.index+exp[0].length).trim();
   const tokens=before.split(/\s+/).filter(Boolean);if(tokens.length<3)continue;
   const batch=tokens[tokens.length-1].replace(/[^A-Z0-9/-]/gi,'');
   if(!/\d/.test(batch)||batch.length<3)continue;
