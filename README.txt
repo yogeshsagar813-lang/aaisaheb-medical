@@ -100,3 +100,13 @@ BUILD 0.12.4 - A5 PRINT UPDATE
 
 
 Version 0.12.5: Medicine Master now stores Human/Veterinary type. Billing medicine dropdown filters by selected bill type. Existing medicines default to Human and can be reclassified with the 'प्रकार बदला' action in Medicine Master. Test on Android before live billing.
+
+
+BUILD 0.12.6 - PURCHASE ENTRY OPTIONS
+- Purchase Entry now supports supplier search by name/mobile and quick creation of a new supplier from the same screen; the new supplier is selected automatically.
+- Supplier name and Drug Licence remain required; duplicate supplier name/mobile checks are applied.
+- Manual purchase entry remains available without a bill attachment. Camera/photo and PDF attachment are optional and saved with the purchase record; saved files can be opened from Purchase Bill History.
+- Photo attachments are compressed before saving; PDF attachments are limited to 550 KB to reduce local storage pressure. Attached bill files are included in the app's existing database snapshot/JSON backup because they are stored on the purchase record.
+- Stock page includes a separate Manual Stock Add for opening/additional stock without a supplier ledger transaction. Use Purchase Entry when supplier payable and invoice records are required.
+- Bill attachment is archival only: automatic OCR/data extraction from bill photos/PDFs is not included.
+- This remains a prototype; test with sample data and take a backup before real transactions.
