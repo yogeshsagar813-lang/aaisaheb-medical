@@ -52,10 +52,14 @@ function parseOcrRows(text){
   if(rawName.length<3||!/[\p{L}]/u.test(rawName))continue;
   const tailNums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
   let qty=0,rate=0;
-  // Bill columns are expected as Qty, MRP, PTR, Amount. If Qty is absent,
-  // leave it blank for the user instead of guessing from Amount/PTR.
-  if(tailNums.length>=4){qty=Math.floor(tailNums[tailNums.length-4]);rate=tailNums[tailNums.length-2]}
-  else if(tailNums.length===3){rate=tailNums[1]}
+  // Never map arbitrary OCR numbers to Qty/Rate. Accept only a complete
+  // Qty, MRP, PTR, Amount quartet whose arithmetic agrees.
+  if(tailNums.length===4){
+   const [q,mrp,ptr,amount]=tailNums;
+   if(Number.isInteger(q)&&q>0&&q<=100000&&mrp>0&&ptr>0&&amount>0&&Math.abs((q*ptr)-amount)<=Math.max(0.06,amount*0.002)){
+    qty=q;rate=ptr;
+   }
+  }
   if(!Number.isFinite(qty)||qty<0||qty>100000)qty=0;
   if(!Number.isFinite(rate)||rate<0)rate=0;
   const med=matchMedicineInLine(rawName+' '+line);
@@ -68,7 +72,7 @@ function parseOcrRows(text){
 }
 function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
- box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>Medicine Master मधून निवडा</label><select data-k="medicineId"><option value="">औषध निवडा</option>'+db.medicines.map(m=>'<option value="'+esc(m.id||m.name)+'">'+esc(m.name)+'</option>').join('')+'</select><div class="grid"><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>Qty (strips)</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
+ box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>OCR ने ओळखलेले औषधाचे नाव (तपासा)</label><input data-k="medicineName" value="'+esc(r.medicineName||'')+'" placeholder="औषधाचे नाव"><label>Medicine Master मधून निवडा</label><select data-k="medicineId"><option value="">औषध निवडा</option>'+db.medicines.map(m=>'<option value="'+esc(m.id||m.name)+'">'+esc(m.name)+'</option>').join('')+'</select><div class="grid"><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>Qty (strips)</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
  purchaseDraftRows.forEach((r,i)=>{const el=box.querySelector('[data-ocr-row="'+i+'"]'),sel=el?.querySelector('[data-k="medicineId"]');if(sel)sel.value=r.medicineId||'';el?.querySelectorAll('[data-k]').forEach(inp=>inp.addEventListener('input',()=>{r[inp.dataset.k]=inp.type==='number'?Number(inp.value):inp.value;if(inp.dataset.k==='medicineId'){const m=db.medicines.find(x=>(x.id||x.name)===inp.value);if(m){r.sell=m.sell;const sell=el.querySelector('[data-k="sell"]');if(sell)sell.value=m.sell||''}}}))});
  box.querySelectorAll('[data-ocr-remove]').forEach(b=>b.onclick=()=>{purchaseDraftRows.splice(+b.dataset.ocrRemove,1);renderPurchaseDraft()})
 }
