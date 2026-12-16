@@ -56,6 +56,7 @@ function parseOcrRows(text){
   let nameTokens=tokens.slice(0,-1-packParts);
   if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
+  while(nameTokens.length&&!/[A-Za-z]/.test(nameTokens[0]))nameTokens.shift();
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
   if(rawName.length<3||!/[A-Za-z]/.test(rawName))continue;
   const nums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
