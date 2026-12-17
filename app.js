@@ -169,22 +169,20 @@ function parseOcrRowsSingleLine(text){
 }
 function parseOcrRows(text){
  const lines=normalizeOcrText(text),candidates=[];
- const expiryRe=/\\b(0?[1-9]|1[0-2])[\\/.-](20\\d{2}|\\d{2})\\b|\\b(0[1-9]|1[0-2])(2\\d)\\b/gi;
+ const expiryRe=/\b(0?[1-9]|1[0-2])[\/.-](20\d{2}|\d{2})\b|\b(0[1-9]|1[0-2])(2\d)\b/gi;
  const addCandidate=parts=>{
-  const joined=parts.join(' ').replace(/\\s+/g,' ').trim();
+  const joined=parts.join(' ').replace(/\s+/g,' ').trim();
   if(!joined)return;
   const matches=[...joined.matchAll(expiryRe)];
   if(matches.length!==1)return;
   const parsed=parseOcrRowsSingleLine(joined);
   for(const row of parsed)candidates.push(row);
  };
- // First parse ordinary single-line rows, then combine adjacent OCR lines.
- // This handles suppliers whose product, batch/expiry and numeric columns wrap.
  for(const line of lines)addCandidate([line]);
  for(let span=2;span<=3;span++){
   for(let i=0;i+span<=lines.length;i++){
    const group=lines.slice(i,i+span);
-   if(group.some(x=>/^(total|grand total|subtotal|cgst|sgst|igst|invoice|bill|gstin|phone|address|terms|thanks)\\b/i.test(x)))continue;
+   if(group.some(x=>/^(total|grand total|subtotal|cgst|sgst|igst|invoice|bill|gstin|phone|address|terms|thanks)\b/i.test(x)))continue;
    addCandidate(group);
   }
  }
