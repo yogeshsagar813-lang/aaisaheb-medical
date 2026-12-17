@@ -74,7 +74,7 @@ function ocrNameSimilarity(a,b){
  let common=0;for(const t of aa)if(bb.has(t))common++;
  return common/(aa.size+bb.size-common);
 }
-function parseOcrRows(text){
+function parseOcrRowsSingleLine(text){
  const lines=normalizeOcrText(text),out=[];
  const ignored=/^(total|grand total|subtotal|cgst|sgst|igst|tax|discount|invoice|bill|date|description|particulars|item name|qty|quantity|batch|expiry|hsn|mrp|rate|amount|terms|thanks|cash|delivery|customer|supplier|gstin|phone|address|pin|state|page|gross|net|goods value|taxable value)\b/i;
  for(const line of lines){
@@ -137,8 +137,8 @@ function parseOcrRows(text){
   const nums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
   let mrp=0,qty=0,free=0,rate=0,amount=0;
   const closeAmount=(q,p,a)=>Number.isInteger(q)&&q>0&&p>0&&a>0&&Math.abs(q*p-a)<=Math.max(.08,a*.003);
-  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5);if(!closeAmount(qty,rate,amount)&&qty>0&&amount>0){const derived=amount/qty;rate=derived>0&&derived<=mrp?Number(derived.toFixed(2)):0}}
-  else if(nums.length>=5){const [m,q,n2,n3,n4]=nums;if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}else if(q>0&&n3>0&&n3/q<=m&&n2>50){mrp=m;qty=q;free=0;rate=Number((n3/q).toFixed(2));amount=n3}}
+  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5);if(!closeAmount(qty,rate,amount)){rate=0;amount=0}}
+  else if(nums.length>=5){const [m,q,n2,n3,n4]=nums;if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}}
   else if(nums.length===4){const [q,m,p,a]=nums;if(closeAmount(q,p,a)){qty=q;mrp=m;rate=p;amount=a}}
   if(!(qty>0&&qty<=100000))qty=0;
   if(!(free>=0&&free<=100000)||free>qty)free=0;
@@ -146,7 +146,7 @@ function parseOcrRows(text){
   if(!(rate>0&&rate<1000000))rate=0;
   if(!(amount>0&&amount<10000000))amount=0;
   // Do not create phantom rows from continuation/header lines with no quantity or value.
-  if(!(qty>0)||(!(rate>0)&&!(amount>0)))continue;
+  if(!(qty>0))continue;
   const med=matchMedicineInLine(rawName+' '+line);
   // Company is populated only when an explicit known manufacturer token is present
   // in the OCR line or an existing medicine record; never guess from the brand.
@@ -166,6 +166,36 @@ function parseOcrRows(text){
   out.push(row);
  }
  return out.slice(0,60)
+}
+function parseOcrRows(text){
+ const lines=normalizeOcrText(text),candidates=[];
+ const expiryRe=/\\b(0?[1-9]|1[0-2])[\\/.-](20\\d{2}|\\d{2})\\b|\\b(0[1-9]|1[0-2])(2\\d)\\b/gi;
+ const addCandidate=parts=>{
+  const joined=parts.join(' ').replace(/\\s+/g,' ').trim();
+  if(!joined)return;
+  const matches=[...joined.matchAll(expiryRe)];
+  if(matches.length!==1)return;
+  const parsed=parseOcrRowsSingleLine(joined);
+  for(const row of parsed)candidates.push(row);
+ };
+ // First parse ordinary single-line rows, then combine adjacent OCR lines.
+ // This handles suppliers whose product, batch/expiry and numeric columns wrap.
+ for(const line of lines)addCandidate([line]);
+ for(let span=2;span<=3;span++){
+  for(let i=0;i+span<=lines.length;i++){
+   const group=lines.slice(i,i+span);
+   if(group.some(x=>/^(total|grand total|subtotal|cgst|sgst|igst|invoice|bill|gstin|phone|address|terms|thanks)\\b/i.test(x)))continue;
+   addCandidate(group);
+  }
+ }
+ const out=[];
+ for(const row of candidates){
+  const old=out.find(x=>x.batch.toLowerCase()===row.batch.toLowerCase()&&x.expiry===row.expiry&&ocrNameSimilarity(x.medicineName,row.medicineName)>=.45);
+  if(!old){out.push(row);continue}
+  const score=x=>[x.medicineName,x.company,x.pack,x.batch,x.expiry,x.qty,x.mrp,x.rate,x.amount,x.gstPercent].filter(v=>v!==''&&v!==0&&v!=null).length;
+  if(score(row)>score(old))Object.assign(old,row);
+ }
+ return out.slice(0,60);
 }
 function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
