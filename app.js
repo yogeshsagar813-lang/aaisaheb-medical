@@ -142,10 +142,12 @@ function ocrMapNumbers(values,layout){
 }
 function ocrFindMfg(ts,codes){
  const alias={EARUS:'CARUS',JNTA:'INTA',NTA:'INTA',MA:'MAN',ANKI:'MANKI',ERT:'ERI',ECU:'BLU',WE:'ME'};
- for(let i=0;i<Math.min(ts.length,3);i++){const t=ocrCleanToken(ts[i]).toUpperCase();if(codes.includes(t))return {index:i,code:t};if(alias[t])return {index:i,code:alias[t]}}
+ const expiryIndex=ts.findIndex(t=>ocrExpiryToken(t));
+ const batchIndex=expiryIndex>0?expiryIndex-1:ts.length;
+ const limit=Math.min(batchIndex,8);
+ for(let i=0;i<limit;i++){const t=ocrCleanToken(ts[i]).toUpperCase();if(codes.includes(t))return {index:i,code:t};if(alias[t])return {index:i,code:alias[t]}}
  return {index:-1,code:''};
-}
-function ocrFindBatch(ts,ei,mi){
+}function ocrFindBatch(ts,ei,mi){
  if(ei>0)return ei-1;const start=mi>=0?mi+1:3;
  for(let i=start;i<ts.length;i++)if(/^\d{6,10}$/.test(ocrCleanToken(ts[i])))return i;
  for(let i=ts.length-1;i>=start;i--){const t=ocrCleanToken(ts[i]);if(t.length>=4&&/[A-Za-z]/.test(t)&&/\d/.test(t)&&!/^(?:\d+(?:ML|M|GM|G|KG|TAB|CAP))$/i.test(t))return i}
@@ -180,9 +182,21 @@ function parseOcrRowsSingleLine(text,layout=''){
  return out.slice(0,60);
 }
 function parseOcrRows(text,layout=''){
- const used=layout||detectOcrNumberLayout(text),out=[];for(const line of normalizeOcrText(text))for(const row of parseOcrRowsSingleLine(line,used))out.push(row);return out.slice(0,60);
-}
-function ocrRowQuality(row){
+ const lines=normalizeOcrText(text),used=layout||detectOcrNumberLayout(text),out=[];
+ const add=(candidate)=>{for(const row of parseOcrRowsSingleLine(candidate,used)){const same=out.find(x=>ocrTokenSimilarity(x.batch,row.batch)>=.78&&(!x.expiry||!row.expiry||x.expiry===row.expiry)&&ocrNameSimilarity(x.medicineName,row.medicineName)>=.42);if(!same)out.push(row);else if(ocrRowQuality(row)>ocrRowQuality(same))Object.assign(same,row)}};
+ for(let i=0;i<lines.length;i++){
+  add(lines[i]);
+  // Recover rows where the product/batch and expiry/numbers were split across adjacent OCR lines.
+  for(let n=2;n<=3&&i+n<=lines.length;n++){
+   const joined=lines.slice(i,i+n).join(' ');
+   if(joined.length>260)break;
+   const expiryCount=(joined.match(/\b(?:0?[1-9]|1[0-2])[\/-](?:20\d{2}|\d{2})\b/g)||[]).length;
+   const hasBatch=/\b(?:\d{6,12}|(?=[A-Z0-9/-]*\d)[A-Z0-9/-]{4,18})\b/i.test(joined);
+   if(expiryCount===1&&hasBatch)add(joined);
+  }
+ }
+ return out.slice(0,100);
+}function ocrRowQuality(row){
  const name=String(row.medicineName||'').trim(),words=name.split(/\s+/).filter(Boolean);
  let score=0;
  if(name.length>=3&&name.length<=60)score+=3;
@@ -200,49 +214,28 @@ function ocrRowQuality(row){
 }
 function mergeOcrPassRows(passResults){
  const pages=new Map();
- for(const p of passResults||[]){
-  const label=String(p.label||'');if(label.includes('स्थानानुसार'))continue;
-  const page=(label.match(/पान\s*\d+\s*\/\s*\d+/)||[])[0]||'page-1';
-  if(!pages.has(page))pages.set(page,[]);pages.get(page).push(p);
- }
+ for(const p of passResults||[]){const label=String(p.label||''),page=(label.match(/पान\s*\d+\s*\/\s*\d+/)||[])[0]||'page-1';if(!pages.has(page))pages.set(page,[]);pages.get(page).push(p)}
  const result=[];
- const good=r=>{
-  const line=String(r?.sourceLine||''),batch=String(r?.batch||'');
-  if(!r||!r.medicineName||!batch||line.length>450)return false;
-  if(/\b(?:bill\s*time|page\s+\d|contact|gstin|invoice\s*no|mail)\b/i.test(line))return false;
-  if(/^\d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?$/i.test(batch))return false;
-  return /[A-Za-z]{2}/.test(String(r.medicineName));
- };
- const priority=p=>{const l=String(p.label||'');return l.includes('Focus Table PSM4')?0:l.includes('Table Crop PSM6')?1:l.includes('Full Page')?2:l.includes('Sparse')?3:4};
+ const good=r=>{const line=String(r?.sourceLine||''),batch=String(r?.batch||'');if(!r||!r.medicineName||!batch||line.length>450)return false;if(/\b(?:bill\s*time|page\s+\d|contact|gstin|invoice\s*no|mail)\b/i.test(line))return false;if(/^\d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?$/i.test(batch))return false;return /[A-Za-z]{2}/.test(String(r.medicineName))};
+ const mergeFields=(dst,src)=>{for(const k of ['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','sell','medicineId','type']){const empty=dst[k]===''||dst[k]===0||dst[k]==null,filled=src[k]!==''&&src[k]!==0&&src[k]!=null;if(empty&&filled)dst[k]=src[k]}if(ocrNameSimilarity(dst.medicineName,src.medicineName)>=.42&&String(src.medicineName).length>String(dst.medicineName).length)dst.medicineName=src.medicineName;if(src.sourceLine&&src.sourceLine!==dst.sourceLine&&!String(dst.sourceLine||'').includes(src.sourceLine))dst.sourceLine=(dst.sourceLine?dst.sourceLine+'\n[दुसरी OCR ओळ] ':'')+src.sourceLine};
  for(const group of pages.values()){
-  const layout=detectOcrNumberLayout(group.map(p=>p.text||'').join('\n'));
-  const parsed=group.map(p=>({p,rows:parseOcrRows(p.text||'',layout).filter(good)})).filter(x=>x.rows.length);
-  if(!parsed.length)continue;
-  parsed.sort((a,b)=>b.rows.length-a.rows.length||priority(a.p)-priority(b.p));
-  const base=parsed[0].rows.map(r=>({...r}));
-  for(const alt of parsed.slice(1)){
-   const rows=alt.rows;
-   if(rows.length===base.length){
-    for(let i=0;i<base.length;i++){
-     const dst=base[i],src=rows[i],bs=ocrTokenSimilarity(dst.batch,src.batch),ns=ocrNameSimilarity(dst.medicineName,src.medicineName);
-     if(bs<.35&&ns<.08)continue;
-     for(const k of ['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','sell'])if((dst[k]===''||dst[k]===0||dst[k]==null)&&src[k])dst[k]=src[k];
-     if(ns>.12&&String(src.medicineName).length>String(dst.medicineName).length)dst.medicineName=src.medicineName;
-     if(src.sourceLine&&src.sourceLine!==dst.sourceLine)dst.sourceLine=dst.sourceLine+'\n[दुसरी OCR ओळ] '+src.sourceLine;
-    }
-   }else{
-    for(const src of rows){
-     let best=null,top=0;
-     for(const dst of base){const bs=ocrTokenSimilarity(dst.batch,src.batch),ns=ocrNameSimilarity(dst.medicineName,src.medicineName),cs=dst.company&&src.company&&String(dst.company).toUpperCase()===String(src.company).toUpperCase()?1:0,score=bs*.65+ns*.25+cs*.1;if(score>top){top=score;best=dst}}
-     if(best&&top>=.46)for(const k of ['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','sell'])if((best[k]===''||best[k]===0||best[k]==null)&&src[k])best[k]=src[k];
-    }
+  const layout=detectOcrNumberLayout(group.map(p=>p.text||'').join('\n')),candidates=[];
+  // Union candidates from every pass. Spatially reconstructed OCR rows are valid input too.
+  for(const p of group)for(const row of parseOcrRows(p.text||'',layout))if(good(row))candidates.push({row,pass:p.label||''});
+  candidates.sort((a,b)=>ocrRowQuality(b.row)-ocrRowQuality(a.row));
+  const pageRows=[];
+  for(const item of candidates){
+   const src=item.row;let match=null,best=0;
+   for(const dst of pageRows){
+    const bs=ocrTokenSimilarity(dst.batch,src.batch),ns=ocrNameSimilarity(dst.medicineName,src.medicineName),expiryMatch=!dst.expiry||!src.expiry||dst.expiry===src.expiry,score=bs*.55+ns*.45;
+    if(bs>=.78&&ns>=.42&&expiryMatch&&score>best){best=score;match=dst}
    }
+   if(match)mergeFields(match,src);else pageRows.push({...src});
   }
-  result.push(...base);
+  result.push(...pageRows);
  }
  return result.slice(0,100);
-}
-function renderPurchaseDraft(){
+}function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
  box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>Medicine Name (फक्त औषधाचे नाव)</label><input data-k="medicineName" value="'+esc(r.medicineName||'')+'" placeholder="औषधाचे नाव"><div class="grid"><div><label>Company Name (MFG)</label><input data-k="company" value="'+esc(r.company||'')+'" placeholder="उत्पादक कंपनी"></div><div><label>Pack Size (PKG)</label><input data-k="pack" value="'+esc(r.pack||'')+'" placeholder="उदा. 100 ML / 1 LTR"></div></div><div class="muted">Company (MFG), Medicine Name आणि Pack Size (PKG) स्वतंत्र नोंदवले जातील. Medicine Master मध्ये Add करण्याची गरज नाही.</div><label>प्रकार</label><select data-k="type"><option value="">प्रकार निवडा</option><option value="Human">Human</option><option value="Veterinary">Veterinary</option></select><div class="grid"><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>MRP</label><input data-k="mrp" type="number" min="0" step=".01" value="'+(r.mrp||'')+'"></div><div><label>Qty</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate / PTR</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Scheme (उदा. 10+1)</label><input data-k="scheme" value="'+esc(r.scheme||'')+'" placeholder="10+1"></div><div><label>Net Rate (Supplier ने दिलेला)</label><input data-k="netRate" type="number" min="0" step=".01" value="'+(r.netRate||'')+'" placeholder="असल्यास भरा"></div><div><label>GST %</label><input data-k="gstPercent" type="number" min="0" max="100" step=".01" value="'+(r.gstPercent||'')+'" placeholder="उदा. 5 / 12 / 18"></div><div><label>Amount (बिलाप्रमाणे)</label><input data-k="amount" type="number" min="0" step=".01" value="'+(r.amount||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
  purchaseDraftRows.forEach((r,i)=>{const el=box.querySelector('[data-ocr-row="'+i+'"]');const type=el?.querySelector('[data-k="type"]');if(type)type.value=r.type||'';el?.querySelectorAll('[data-k]').forEach(inp=>inp.addEventListener('input',()=>{r[inp.dataset.k]=inp.type==='number'?Number(inp.value):inp.value}))});
