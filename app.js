@@ -36,11 +36,10 @@ function parseInvoiceDate(t){
  return y+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0')
 }
 function matchMedicineInLine(line){const z=String(line).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();let best=null;for(const m of [...db.stockItems,...db.medicines]){const n=String(m.name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(n.length>2&&z.includes(n)&&(!best||n.length>best.n.length))best={m,n}}return best?.m||null}
-function normalizeOcrPack(value){
- let p=String(value||'').trim().replace(/[|]/g,' ').replace(/\s+/g,' ');
- const compact=p.replace(/\s+/g,'').toUpperCase();
- let m=compact.match(/^(\d+(?:\.\d+)?)(ML|M|GM|G|KG|LTR|LIT|LI|L)$/);
- if(m){const unit={M:'ML',G:'GM',L:'LTR',LI:'LTR',LIT:'LTR'}[m[2]]||m[2];return m[1]+' '+unit}
+function normalizeOcrPack(v){
+ let p=String(v||'').trim().replace(/[|]/g,' ').replace(/\s+/g,' '),c=p.replace(/\s+/g,'').toUpperCase();
+ let m=c.match(/^(\d+(?:\.\d+)?)(TAB|CAP)(?:\(\d*\)?)?$/);if(m)return m[1]+' '+m[2];
+ m=c.match(/^(\d+(?:\.\d+)?)(ML|M|GM|G|KG|LTR|LIT|LI|L)$/);if(m)return m[1]+' '+({M:'ML',G:'GM',L:'LTR',LI:'LTR',LIT:'LTR'}[m[2]]||m[2]);
  return p;
 }
 function extractOcrCompany(name,knownCompany=''){
@@ -76,36 +75,59 @@ function ocrNameSimilarity(a,b){
 }
 function ocrWordsToLines(words){
  if(!Array.isArray(words)||!words.length)return '';
- const items=words.filter(w=>String(w.text||'').trim()&&w.bbox&&Number.isFinite(w.bbox.y0)&&Number.isFinite(w.bbox.y1)).map(w=>({text:String(w.text).trim(),x0:w.bbox.x0,cy:(w.bbox.y0+w.bbox.y1)/2,h:Math.max(1,w.bbox.y1-w.bbox.y0)})).filter(w=>/[A-Za-z0-9]/.test(w.text)).sort((a,b)=>a.cy-b.cy||a.x0-b.x0);
- if(!items.length)return '';
- const hs=items.map(w=>w.h).filter(h=>h>=5&&h<=60).sort((a,b)=>a-b),tol=Math.max(4,(hs[Math.floor(hs.length/2)]||16)*.78),rows=[];
- for(const w of items){let best=null,d0=Infinity;for(const r of rows){const d=Math.abs(r.cy-w.cy);if(d<=tol&&d<d0){best=r;d0=d}}if(!best){rows.push({words:[w],cy:w.cy});continue}best.words.push(w);best.cy=best.words.map(x=>x.cy).sort((a,b)=>a-b)[Math.floor(best.words.length/2)]}
- return rows.sort((a,b)=>a.cy-b.cy).map(r=>r.words.sort((a,b)=>a.x0-b.x0).map(w=>w.text).join(' ')).join('\n');
+ const a=words.filter(w=>String(w.text||'').trim()&&w.bbox&&Number.isFinite(w.bbox.y0)&&Number.isFinite(w.bbox.y1)).map(w=>({text:String(w.text).trim(),x:w.bbox.x0,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0})).filter(w=>/[A-Za-z0-9]/.test(w.text)).sort((x,y)=>x.y-y.y||x.x-y.x);
+ const hs=a.map(x=>x.h).filter(x=>x>=5&&x<=180).sort((x,y)=>x-y),tol=Math.max(3,Math.min(16,(hs[Math.floor(hs.length/2)]||16)*.32)),rows=[];
+ for(const x of a){let best=null,dist=Infinity;for(const r of rows){const d=Math.abs(r.y-x.y);if(d<=tol&&d<dist){best=r;dist=d}}if(!best){rows.push({items:[x],y:x.y});continue}best.items.push(x);best.y=best.items.map(x=>x.y).sort((a,b)=>a-b)[Math.floor(best.items.length/2)]}
+ return rows.sort((a,b)=>a.y-b.y).map(r=>r.items.sort((a,b)=>a.x-b.x).map(x=>x.text).join(' ')).join('\n');
+}
+function ocrBlockLines(data){
+ const out=[];for(const b of data?.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){const t=String(l.text||'').trim(),bb=l.bbox;if(t&&bb&&Number.isFinite(bb.y0)&&Number.isFinite(bb.y1))out.push({text:t,cy:(bb.y0+bb.y1)/2,top:bb.y0,bottom:bb.y1,height:bb.y1-bb.y0})}
+ return out.sort((a,b)=>a.cy-b.cy);
+}
+function ocrTableHeaderY(data){
+ const lines=ocrBlockLines(data);let best=null,score=0;const tests=[/HSN/i,/MFG|MFR/i,/PRODUCT|PARTICULAR|DESCRIPTION|ITEM/i,/PACK|PKG/i,/BATCH/i,/EXP/i,/MRP/i,/QTY|QUANTITY/i,/PTR|RATE/i,/VALUE|AMOUNT/i];
+ for(const l of lines){const n=tests.filter(re=>re.test(l.text)).length;if(n>score&&n>=4&&/(PRODUCT|PARTICULAR|DESCRIPTION|ITEM)/i.test(l.text)&&/(BATCH|EXP)/i.test(l.text)){best=l;score=n}}
+ return best?Math.max(0,Math.floor(best.top-3)):null;
+}
+async function ocrReadRowCrops(canvas,data,worker,pageLabel,passes,rawSections){
+ const lines=ocrBlockLines(data),header=ocrTableHeaderY(data),ignored=/contact|mail|gstin|invoice|bill time|bank|gross|net|taxable|discount|terms|fda|due date|phone|address|cash|total/i;
+ let rows=lines.filter(x=>x.text.length>=10&&/[A-Za-z]{2}/.test(x.text)&&/\d/.test(x.text)&&!ignored.test(x.text));if(header!==null)rows=rows.filter(x=>x.cy>header+5);
+ if(rows.length<2)return 0;
+ const gaps=[];for(let i=1;i<rows.length;i++){const d=rows[i].cy-rows[i-1].cy;if(d>7&&d<Math.min(180,canvas.height*.2))gaps.push(d)}
+ if(!gaps.length)return 0;gaps.sort((a,b)=>a-b);const pitch=gaps[Math.floor(gaps.length/2)],band=Math.max(12,Math.min(90,Math.round(pitch*.9))),scale=Math.min(2.8,4200/canvas.width),width=Math.round(canvas.width*scale);
+ let n=0,last=-Infinity;
+ for(const r of rows.slice(0,40)){if(Math.abs(r.cy-last)<pitch*.45)continue;last=r.cy;const y=Math.max(0,Math.round(r.cy-band/2)),bottom=Math.min(canvas.height,Math.round(r.cy+band/2));if(bottom-y<8)continue;
+  const c=document.createElement('canvas');c.width=width;c.height=Math.round((bottom-y)*scale);const cx=c.getContext('2d');cx.imageSmoothingEnabled=true;try{cx.filter='grayscale(1) contrast(1.22)'}catch(e){}cx.drawImage(canvas,0,y,canvas.width,bottom-y,0,0,c.width,c.height);
+  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});const v=await worker.recognize(c),t=String(v?.data?.text||'').trim();if(t){const label=pageLabel+' Row Crop PSM6 '+(++n);passes.push({label,text:t});rawSections.push('['+label+']\n'+t)}
+ }
+ return n;
 }
 function ocrTokenSimilarity(a,b){
  const x=String(a||'').toUpperCase().replace(/[^A-Z0-9]/g,''),y=String(b||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(!x||!y)return 0;
  let p=Array.from({length:y.length+1},(_,i)=>i);for(let i=1;i<=x.length;i++){const n=[i];for(let j=1;j<=y.length;j++)n[j]=Math.min(n[j-1]+1,p[j]+1,p[j-1]+(x[i-1]===y[j-1]?0:1));p=n}return 1-p[y.length]/Math.max(x.length,y.length);
 }
 function detectOcrNumberLayout(text){
- const ls=normalizeOcrText(text).slice(0,120),h=ls.find(x=>/\bMRP\b/i.test(x)&&/\b(?:QTY|QUANTITY)\b/i.test(x))||ls.join(' '),q=h.toUpperCase().search(/\b(?:QTY|QUANTITY)\b/),m=h.toUpperCase().search(/\bMRP\b/);
- return q>=0&&m>=0?(q<m?'QTY_FIRST':'MRP_FIRST'):'MRP_FIRST';
+ const ls=normalizeOcrText(text),head=ls.find(x=>/\bMRP\b/i.test(x)&&/\b(?:QTY|QUANTITY|FREE)\b/i.test(x))||ls.join(' '),u=head.toUpperCase(),q=u.search(/\b(?:QTY|QUANTITY)\b/),f=u.search(/\bFREE\b/),m=u.search(/\bMRP\b/);
+ if(q>=0&&m>=0)return q<m?'QTY_FIRST':'MRP_FIRST';if(f>=0&&m>=0)return f<m?'QTY_FIRST':'MRP_FIRST';return 'MRP_FIRST';
 }
 function ocrCleanToken(v){return String(v||'').replace(/^[^A-Za-z0-9]+/,'').replace(/[.,;:]+$/,'').replace(/[^A-Za-z0-9.+/*-]+$/,'').trim()}
 function ocrExpiryToken(v){
- const t=ocrCleanToken(v);
- // Period is deliberately excluded: OCR reads amounts such as 9.00 as month/year if dot is accepted.
+ let t=ocrCleanToken(v).replace(/^O(?=\d{1,2}[\/-]|\d{3}$)/i,'0').replace(/^[Il](?=\d[\/-]|\d{3}$)/,'1');
+ const z=t.match(/^1(0?[1-9]|1[0-2])[\/-](20\d{2}|\d{2})$/);if(z)t=t.slice(1);
  let m=t.match(/^(0?[1-9]|1[0-2])[\/-](20\d{2}|\d{2})$/);
  if(m)return {value:m[1].padStart(2,'0')+'/'+(m[2].length===2?'20'+m[2]:m[2]),year:+(m[2].length===2?'20'+m[2]:m[2])};
  m=t.match(/^(0[1-9]|1[0-2])(2\d)$/);if(m)return {value:m[1]+'/20'+m[2],year:2000+ +m[2]};return null;
 }
 function ocrPackAt(ts,lim){
- const u='(?:S?ML|M|GM|G|KG|LTR|LIT|LI|L|TAB|CAP|BO|B0)';
- for(let i=lim-1;i>=0;i--){const t=ocrCleanToken(ts[i]).toUpperCase();
-  if(new RegExp('^\\d+(?:\\.\\d+)?'+u+'(?:\\(\\d*\\))?$').test(t))return {index:i,count:1,value:normalizeOcrPack(t.replace(/\(.*$/,''))};
+ const u='(?:S?ML|M|GM|G|KG|LTR|LIT|LI|L|S?TAB|S?CAP|BO|B0)';
+ for(let i=lim-1;i>=0;i--){let t=String(ts[i]||'').trim().replace(/^[^A-Za-z0-9]+/,'').replace(/[|,;:]+$/,'').toUpperCase();
+  if(/^1S(?:TAB|CAP)(?:\(\d*\)?)?$/.test(t))t=t.replace(/^1S/,'15');
+  if(new RegExp('^\\d+(?:\\.\\d+)?'+u+'(?:\\(\\d*\\)?)?$').test(t))return {index:i,count:1,value:normalizeOcrPack(t.replace(/\(.*$/,''))};
   if(/^\d+\*\d+$/.test(t))return {index:i,count:1,value:t};
   if(i>0&&/^(?:ML|M|GM|G|KG|LTR|LIT|LI|L|TAB|CAP|BO|B0)$/i.test(t)&&/^\d+(?:\.\d+)?$/.test(ocrCleanToken(ts[i-1])))return {index:i-1,count:2,value:normalizeOcrPack(ocrCleanToken(ts[i-1])+' '+t)};
+  if(/^\d{1,4}$/.test(t)&&i===lim-1)return {index:i,count:1,value:t};
   if(/^(?:TAB|CAP|AB|BO|B0)$/.test(t))return {index:i,count:1,value:t==='AB'?'TAB':t};
-  if(/(?:TAB|CAP)/.test(t)&&t.length<=12)return {index:i,count:1,value:/CAP/.test(t)?'CAP':'TAB'};
+  if(/(?:TAB|CAP)/.test(t)&&t.length<=14)return {index:i,count:1,value:/CAP/.test(t)?'CAP':'TAB'};
  }
  return null;
 }
@@ -148,10 +170,9 @@ function ocrFindMfg(ts,codes){
  for(let i=0;i<limit;i++){const t=ocrCleanToken(ts[i]).toUpperCase();if(codes.includes(t))return {index:i,code:t};if(alias[t])return {index:i,code:alias[t]}}
  return {index:-1,code:''};
 }function ocrFindBatch(ts,ei,mi){
- if(ei>0)return ei-1;const start=mi>=0?mi+1:3;
- for(let i=start;i<ts.length;i++)if(/^\d{6,10}$/.test(ocrCleanToken(ts[i])))return i;
- for(let i=ts.length-1;i>=start;i--){const t=ocrCleanToken(ts[i]);if(t.length>=4&&/[A-Za-z]/.test(t)&&/\d/.test(t)&&!/^(?:\d+(?:ML|M|GM|G|KG|TAB|CAP))$/i.test(t))return i}
- return -1;
+ if(ei>0){const i=ei-1,prev=ocrCleanToken(ts[i-1]||''),prevPack=/^\d+(?:\.\d+)?(?:S?ML|M|GM|G|KG|LTR|LIT|LI|L|S?TAB|S?CAP|BO|B0)$/i.test(prev);if(i>0&&!prevPack&&/[A-Za-z]/.test(prev)&&/\d/.test(prev)&&/^\d{3,6}$/.test(ocrCleanToken(ts[i]))&&prev.length<=8)return i-1;return i}
+ const start=mi>=0?mi+1:3;for(let i=start;i<ts.length;i++)if(/^\d{3,12}$/.test(ocrCleanToken(ts[i])))return i;
+ for(let i=ts.length-1;i>=start;i--){const t=ocrCleanToken(ts[i]);if(t.length>=4&&/[A-Za-z]/.test(t)&&/\d/.test(t)&&!/^(?:\d+(?:ML|M|GM|G|KG|TAB|CAP))$/i.test(t))return i}return -1;
 }
 function parseOcrRowsSingleLine(text,layout=''){
  const out=[],codes=['CARUS','IND','INTA','MAN','MANKI','MYCON','RAK','MIR','VIR','ZEN','JUSV','USV','BLU','LUP','ERI','OAK','LAC','ME'];
@@ -160,9 +181,10 @@ function parseOcrRowsSingleLine(text,layout=''){
   if(line.length>450||ignore.test(line))continue;const ts=line.split(/\s+/).map(ocrCleanToken).filter(Boolean);if(ts.length<3)continue;
   const mfg=ocrFindMfg(ts,codes),exp=[];for(let i=0;i<ts.length;i++)if(ocrExpiryToken(ts[i]))exp.push(i);if(exp.length>1)continue;
   const ei=exp.length?exp[0]:-1,bi=ocrFindBatch(ts,ei,mfg.index);if(bi<0)continue;
-  const batch=ocrCleanToken(ts[bi]);if(batch.length<3)continue;
+  const batch=ocrCleanToken(ts[bi])+(ei>bi+1?ocrCleanToken(ts[bi+1]):'');if(batch.length<3)continue;
   const pack=ocrPackAt(ts,bi),nameLimit=pack&&pack.index<bi?pack.index:bi;let nt=ts.slice(0,nameLimit);
-  const mi=mfg.index<nameLimit?mfg.index:-1;if(mi>=0)nt=nt.slice(mi+1);else while(nt.length&&(/^\d{4,10}$/.test(nt[0])||/^\d{1,2}$/.test(nt[0])))nt.shift();
+  const mi=mfg.index<nameLimit?mfg.index:-1;if(mi>=0)nt=nt.slice(mi+1);else if(nt.length&&/^\d{4,10}$/.test(nt[0]))nt.shift();
+  let gstFromBefore='';if(nt.length>1&&/^\d{1,2}(?:\.\d{1,2})?%?$/.test(nt[0])){const g=Number(nt[0].replace('%',''));if(g>0&&g<=28)gstFromBefore=g;nt.shift()}
   nt=nt.filter(t=>!/^(HSN|MFG|GST|S\.?DIS|P\.?DIS)$/i.test(t));
   while(nt.length&&(/^\d{1,2}(?:\.\d{1,2})?%?$/.test(nt[0])||mi>=0&&/^[SO]$/i.test(nt[0]))&&nt.length>1)nt.shift();
   const name=nt.join(' ').replace(/[^A-Za-z0-9+./-]+/g,' ').replace(/\s+/g,' ').trim();
@@ -172,10 +194,10 @@ function parseOcrRowsSingleLine(text,layout=''){
   const nums=[];for(const t of after){const n=ocrNumberToken(t);if(!n)break;nums.push(n)}
   const num=ocrMapNumbers(nums,layout||detectOcrNumberLayout(text)),e=ei>=0?ocrExpiryToken(ts[ei]):null;let expiry=e?.value||'';
   if(e){const y=e.year,now=new Date().getFullYear();if(y<now-1||y>now+15)expiry=''}
-  const gstPercent=nums.length>=7&&nums[nums.length-1].value<=28?nums[nums.length-1].value:'';
+  const gstPercent=nums.length>=7&&nums[nums.length-1].value<=28?nums[nums.length-1].value:gstFromBefore;
   const sm=line.match(/\b(\d+)\s*\+\s*(\d+)\b/),scheme=sm?sm[1]+'+'+sm[2]:'';
   const med=matchMedicineInLine(name+' '+line),company=extractOcrCompany(line,med?.company||'').company||mfg.code;
-  const row={medicineId:med?(med.id||med.name):'',medicineName:med?.name||name,company,pack:pack?.value||'',batch,expiry,qty:num.qty,free:num.free,mrp:num.mrp,rate:num.rate,amount:num.amount,gstPercent,scheme,netRate:0,sell:med?.sell||0,type:med?.type||'',sourceLine:line};
+  const row={medicineId:med?(med.id||med.name):'',medicineName:med?.name||name,company,pack:pack?.value||'',batch,expiry,qty:num.qty,free:num.free,mrp:num.mrp,rate:num.rate,amount:num.amount,gstPercent,scheme,netRate:0,sell:med?.sell||0,type:med?.type||'',sourceLine:line};if(row.mrp>10000&&row.rate>0&&row.amount>0&&row.rate/row.mrp<.1&&row.amount/(row.mrp*Math.max(1,row.qty))<.1){row.mrp=0;row._ocrWarnings=['mrp']}
   const dupe=out.find(x=>x.batch&&ocrTokenSimilarity(x.batch,batch)>=.72&&(x.expiry===expiry||!x.expiry||!expiry)&&ocrNameSimilarity(x.medicineName,row.medicineName)>=.22);
   if(dupe){if(ocrRowQuality(row)>ocrRowQuality(dupe))Object.assign(dupe,row)}else out.push(row);
  }
@@ -213,29 +235,16 @@ function parseOcrRows(text,layout=''){
  return score;
 }
 function mergeOcrPassRows(passResults){
- const pages=new Map();
- for(const p of passResults||[]){const label=String(p.label||''),page=(label.match(/पान\s*\d+\s*\/\s*\d+/)||[])[0]||'page-1';if(!pages.has(page))pages.set(page,[]);pages.get(page).push(p)}
- const result=[];
- const good=r=>{const line=String(r?.sourceLine||''),batch=String(r?.batch||'');if(!r||!r.medicineName||!batch||line.length>450)return false;if(/\b(?:bill\s*time|page\s+\d|contact|gstin|invoice\s*no|mail)\b/i.test(line))return false;if(/^\d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?$/i.test(batch))return false;return /[A-Za-z]{2}/.test(String(r.medicineName))};
- const mergeFields=(dst,src)=>{for(const k of ['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','sell','medicineId','type']){const empty=dst[k]===''||dst[k]===0||dst[k]==null,filled=src[k]!==''&&src[k]!==0&&src[k]!=null;if(empty&&filled)dst[k]=src[k]}if(ocrNameSimilarity(dst.medicineName,src.medicineName)>=.42&&String(src.medicineName).length>String(dst.medicineName).length)dst.medicineName=src.medicineName;if(src.sourceLine&&src.sourceLine!==dst.sourceLine&&!String(dst.sourceLine||'').includes(src.sourceLine))dst.sourceLine=(dst.sourceLine?dst.sourceLine+'\n[दुसरी OCR ओळ] ':'')+src.sourceLine};
- for(const group of pages.values()){
-  const layout=detectOcrNumberLayout(group.map(p=>p.text||'').join('\n')),candidates=[];
-  // Union candidates from every pass. Spatially reconstructed OCR rows are valid input too.
-  for(const p of group)for(const row of parseOcrRows(p.text||'',layout))if(good(row))candidates.push({row,pass:p.label||''});
-  candidates.sort((a,b)=>ocrRowQuality(b.row)-ocrRowQuality(a.row));
-  const pageRows=[];
-  for(const item of candidates){
-   const src=item.row;let match=null,best=0;
-   for(const dst of pageRows){
-    const bs=ocrTokenSimilarity(dst.batch,src.batch),ns=ocrNameSimilarity(dst.medicineName,src.medicineName),expiryMatch=!dst.expiry||!src.expiry||dst.expiry===src.expiry,score=bs*.55+ns*.45;
-    if(bs>=.78&&ns>=.42&&expiryMatch&&score>best){best=score;match=dst}
-   }
-   if(match)mergeFields(match,src);else pageRows.push({...src});
-  }
-  result.push(...pageRows);
- }
+ const pages=new Map();for(const p of passResults||[]){const label=String(p.label||''),page=(label.match(/पान\s*\d+\s*\/\s*\d+/)||[])[0]||'page-1';if(!pages.has(page))pages.set(page,[]);pages.get(page).push(p)}
+ const result=[],priority=p=>{const l=String(p.label||'');return l.includes('Row Crop PSM6')?0:l.includes('Header Table PSM6')?1:l.includes('Header Table PSM4')?2:l.includes('Focus Table PSM4')?3:l.includes('Table Crop PSM6')?4:l.includes('Full Page')?5:l.includes('Sparse')?6:7};
+ const good=r=>{const line=String(r?.sourceLine||''),batch=String(r?.batch||'');return !!r&&!!r.medicineName&&!!batch&&line.length<=450&&!/\b(?:bill\s*time|page\s+\d|contact|gstin|invoice\s*no|mail)\b/i.test(line)&&!/^\d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?$/i.test(batch)&&/[A-Za-z]{2}/.test(String(r.medicineName))};
+ const nums=['qty','free','mrp','rate','amount','gstPercent','netRate','sell'],fields=['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','netRate','sell','medicineId','type'];
+ const same=(k,a,b)=>nums.includes(k)?Number.isFinite(+a)&&Number.isFinite(+b)&&Math.abs(+a-(+b))<.005:k==='batch'?String(a||'').toUpperCase()===String(b||'').toUpperCase():String(a||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===String(b||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const merge=(d,s)=>{for(const k of fields){if(d._ocrConflicts.includes(k))continue;const a=d[k],b=s[k],empty=a===''||a===0||a==null,filled=b!==''&&b!==0&&b!=null;if(empty&&filled)d[k]=b;else if(!empty&&filled&&!same(k,a,b)){d[k]='';d._ocrConflicts.push(k)}}for(const k of s._ocrWarnings||[])if(!d._ocrWarnings.includes(k))d._ocrWarnings.push(k);if(ocrNameSimilarity(d.medicineName,s.medicineName)>=.42&&String(s.medicineName).length>String(d.medicineName).length)d.medicineName=s.medicineName;if(s.sourceLine&&s.sourceLine!==d.sourceLine&&!String(d.sourceLine||'').includes(s.sourceLine))d.sourceLine=(d.sourceLine?d.sourceLine+'\n[दुसरी OCR ओळ] ':'')+s.sourceLine};
+ for(const group of pages.values()){const layout=detectOcrNumberLayout(group.map(p=>p.text||'').join('\n')),cand=[];for(const p of group)for(const row of parseOcrRows(p.text||'',layout))if(good(row))cand.push({row,pass:p.label||''});cand.sort((a,b)=>ocrRowQuality(b.row)-ocrRowQuality(a.row)||priority({label:a.pass})-priority({label:b.pass}));const page=[];for(const item of cand){const s=item.row;let match=null,top=0;for(const d of page){const bs=ocrTokenSimilarity(d.batch,s.batch),ns=ocrNameSimilarity(d.medicineName,s.medicineName),v=bs*.55+ns*.45;if(bs>=.78&&ns>=.35&&v>top){top=v;match=d}}if(match)merge(match,s);else page.push({...s,_ocrConflicts:[...(s._ocrConflicts||[])],_ocrWarnings:[...(s._ocrWarnings||[])]})}result.push(...page)}
  return result.slice(0,100);
-}function renderPurchaseDraft(){
+}
+function renderPurchaseDraft(){
  const box=$('pOcrDraftList');if(!box)return;
  box.innerHTML=purchaseDraftRows.map((r,i)=>'<div class="ocr-row" data-ocr-row="'+i+'"><div class="ocr-row-head"><b>औषध '+(i+1)+'</b><button type="button" class="danger" data-ocr-remove="'+i+'">काढा</button></div><label>Medicine Name (फक्त औषधाचे नाव)</label><input data-k="medicineName" value="'+esc(r.medicineName||'')+'" placeholder="औषधाचे नाव"><div class="grid"><div><label>Company Name (MFG)</label><input data-k="company" value="'+esc(r.company||'')+'" placeholder="उत्पादक कंपनी"></div><div><label>Pack Size (PKG)</label><input data-k="pack" value="'+esc(r.pack||'')+'" placeholder="उदा. 100 ML / 1 LTR"></div></div><div class="muted">Company (MFG), Medicine Name आणि Pack Size (PKG) स्वतंत्र नोंदवले जातील. Medicine Master मध्ये Add करण्याची गरज नाही.</div><label>प्रकार</label><select data-k="type"><option value="">प्रकार निवडा</option><option value="Human">Human</option><option value="Veterinary">Veterinary</option></select><div class="grid"><div><label>Batch</label><input data-k="batch" value="'+esc(r.batch)+'"></div><div><label>Expiry (MM/YYYY)</label><input data-k="expiry" value="'+esc(r.expiry)+'" placeholder="08/2027"></div><div><label>MRP</label><input data-k="mrp" type="number" min="0" step=".01" value="'+(r.mrp||'')+'"></div><div><label>Qty</label><input data-k="qty" type="number" min="0" value="'+(r.qty||'')+'"></div><div><label>Free Qty</label><input data-k="free" type="number" min="0" value="'+(r.free||0)+'"></div><div><label>Purchase Rate / PTR</label><input data-k="rate" type="number" min="0" step=".01" value="'+(r.rate||'')+'"></div><div><label>Scheme (उदा. 10+1)</label><input data-k="scheme" value="'+esc(r.scheme||'')+'" placeholder="10+1"></div><div><label>Net Rate (Supplier ने दिलेला)</label><input data-k="netRate" type="number" min="0" step=".01" value="'+(r.netRate||'')+'" placeholder="असल्यास भरा"></div><div><label>GST %</label><input data-k="gstPercent" type="number" min="0" max="100" step=".01" value="'+(r.gstPercent||'')+'" placeholder="उदा. 5 / 12 / 18"></div><div><label>Amount (बिलाप्रमाणे)</label><input data-k="amount" type="number" min="0" step=".01" value="'+(r.amount||'')+'"></div><div><label>Selling Rate</label><input data-k="sell" type="number" min="0" step=".01" value="'+(r.sell||'')+'"></div></div><details><summary>OCR मधील मूळ ओळ</summary><p class="muted">'+esc(r.sourceLine||r.medicineName||'')+'</p></details></div>').join('');
  purchaseDraftRows.forEach((r,i)=>{const el=box.querySelector('[data-ocr-row="'+i+'"]');const type=el?.querySelector('[data-k="type"]');if(type)type.value=r.type||'';el?.querySelectorAll('[data-k]').forEach(inp=>inp.addEventListener('input',()=>{r[inp.dataset.k]=inp.type==='number'?Number(inp.value):inp.value}))});
@@ -245,7 +254,7 @@ $('pAddOcrRow')?.addEventListener('click',()=>{purchaseDraftRows.push({medicineI
 async function fileToCanvases(file){
  if(file.type==='application/pdf'){if(!window.pdfjsLib)throw Error('PDF वाचण्याची सुविधा लोड झाली नाही. इंटरनेट तपासून पुन्हा प्रयत्न करा.');pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;if(pdf.numPages>5)throw Error('एका PDF मधील जास्तीत जास्त पहिली 5 पाने वाचता येतील.');const out=[];for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n),vp=page.getViewport({scale:2.1}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;out.push(c)}return out}
  if(!file.type.startsWith('image/'))throw Error('फक्त बिलाचा फोटो किंवा PDF निवडा.');
- const url=URL.createObjectURL(file);try{const img=await new Promise((ok,no)=>{const x=new Image();x.onload=()=>ok(x);x.onerror=no;x.src=url}),scale=Math.min(2.5,3000/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return [c]}finally{URL.revokeObjectURL(url)}
+ const url=URL.createObjectURL(file);try{const img=await new Promise((ok,no)=>{const x=new Image();x.onload=()=>ok(x);x.onerror=no;x.src=url}),scale=Math.min(2.6,3600/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return [c]}finally{URL.revokeObjectURL(url)}
 }
 $('pReadBill')?.addEventListener('click',async()=>{
  const f=purchaseFile();
@@ -259,7 +268,8 @@ $('pReadBill')?.addEventListener('click',async()=>{
   const passes=[],rawSections=[];
   const addPass=(label,result)=>{
    const textValue=String(result?.data?.text||'').trim();
-   const spatial=String(ocrWordsToLines(result?.data?.words)||'').trim();
+   const blockText=String((result?.data?.blocks||[]).flatMap(b=>(b.paragraphs||[]).flatMap(p=>(p.lines||[]).map(l=>l.text||''))).join('\n')).trim();
+   const spatial=String(blockText||ocrWordsToLines(result?.data?.words)||'').trim();
    if(textValue){passes.push({label,text:textValue});rawSections.push('['+label+' — OCR मजकूर]\n'+textValue)}
    if(spatial&&spatial!==textValue){passes.push({label:label+' स्थानानुसार',text:spatial});rawSections.push('['+label+' — शब्दांच्या स्थानानुसार ओळी]\n'+spatial)}
   };
@@ -268,18 +278,29 @@ $('pReadBill')?.addEventListener('click',async()=>{
     const src=canvases[n],pageLabel='पान '+(n+1)+'/'+canvases.length;
     status.textContent=pageLabel+' — पूर्ण बिल वाचत आहे...';
     await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
-    const full=await worker.recognize(src);
+    const full=await worker.recognize(src,{}, {blocks:true});
     addPass(pageLabel+' Full Page',full);
+    const hy=ocrTableHeaderY(full.data);
+    if(hy!==null&&src.height-hy>20){
+     const top=Math.max(0,hy-2),headerCrop=document.createElement('canvas');headerCrop.width=src.width;headerCrop.height=src.height-top;
+     headerCrop.getContext('2d').drawImage(src,0,top,src.width,headerCrop.height,0,0,src.width,headerCrop.height);
+     status.textContent=pageLabel+' — औषधांच्या टेबलचा भाग शोधून वाचत आहे...';
+     await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
+     const headerTable=await worker.recognize(headerCrop,{}, {blocks:true});addPass(pageLabel+' Header Table PSM6',headerTable);
+     await ocrReadRowCrops(headerCrop,headerTable.data,worker,pageLabel,passes,rawSections);
+     await worker.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});
+     const headerTable4=await worker.recognize(headerCrop,{}, {blocks:true});addPass(pageLabel+' Header Table PSM4',headerTable4);
+    }else await ocrReadRowCrops(src,full.data,worker,pageLabel,passes,rawSections);
     status.textContent=pageLabel+' — वेगळी मजकूर मांडणी तपासत आहे...';
     await worker.setParameters({tessedit_pageseg_mode:'11',preserve_interword_spaces:'1'});
-    const sparse=await worker.recognize(src);
+    const sparse=await worker.recognize(src,{}, {blocks:true});
     addPass(pageLabel+' Sparse',sparse);
     const crop=document.createElement('canvas');
     crop.width=Math.round(src.width*.96);crop.height=Math.round(src.height*.78);
     crop.getContext('2d').drawImage(src,Math.round(src.width*.02),Math.round(src.height*.12),crop.width,crop.height,0,0,crop.width,crop.height);
     status.textContent=pageLabel+' — टेबलचा भाग स्वतंत्र वाचत आहे...';
     await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
-    const table=await worker.recognize(crop);
+    const table=await worker.recognize(crop,{}, {blocks:true});
     addPass(pageLabel+' Table Crop PSM6',table);
     const focus=document.createElement('canvas');
     focus.width=Math.round(src.width*.98);focus.height=Math.round(src.height*.52);
@@ -288,7 +309,7 @@ $('pReadBill')?.addEventListener('click',async()=>{
     focusCtx.drawImage(src,Math.round(src.width*.01),Math.round(src.height*.16),focus.width,focus.height,0,0,focus.width,focus.height);
     status.textContent=pageLabel+' — टेबलमधील ओळी अधिक स्पष्ट वाचत आहे...';
     await worker.setParameters({tessedit_pageseg_mode:'4',preserve_interword_spaces:'1'});
-    const focusTable=await worker.recognize(focus);
+    const focusTable=await worker.recognize(focus,{}, {blocks:true});
     addPass(pageLabel+' Focus Table PSM4',focusTable);
    }
   }finally{await worker.terminate()}
@@ -321,7 +342,7 @@ function addPurchaseRecords(rows,sp,mode,paidTotal){
  const existing=db.batches.find(b=>b.medicineId===m.id&&b.batch===p.batch&&b.expiry===p.expiry);if(existing){const oldQty=existing.qty;existing.qty+=p.qty+p.free;added.push({p,existing,oldQty})}else{const batch={id:'batch-'+Date.now()+'-'+Math.random().toString(16).slice(2),medicineId:m.id,medicine:m.name,batch:p.batch,expiry:p.expiry,qty:p.qty+p.free,createdAt:new Date().toISOString(),source:'Purchase',supplierId:p.supplierId,supplier:p.supplier,bill:p.bill,rate:p.rate};db.batches.push(batch);added.push({p,batch})}m.batch=p.batch;m.expiry=p.expiry;m.buy=p.rate;m.sell=p.sell;db.purchases.push(p)}
  if(!save()){for(const x of added.slice().reverse()){db.purchases.pop();if(x.existing)x.existing.qty=x.oldQty;else{const n=db.batches.indexOf(x.batch);if(n>=0)db.batches.splice(n,1)}}for(const m of addedItems){const i=db.stockItems.indexOf(m);if(i>=0)db.stockItems.splice(i,1)}return false}render();alert(valid.length+' औषधांची Purchase नोंद झाली आणि Stock अपडेट झाला. मूळ फोटो/PDF अॅपमध्ये साठवलेला नाही.');return true
 }
-$('pSaveOcrPurchase')?.addEventListener('click',()=>{const sp=db.suppliers[+$('pSupplier').value];if(!sp)return alert('Supplier निवडा. बिलातून Supplier ओळखला नसेल तर स्वतः निवडा किंवा New Supplier Add करा.');const pendingItems=new Map();const rows=purchaseDraftRows.map(r=>{const name=String(r.medicineName||'').trim(),key=name.toLowerCase();let m=db.stockItems.find(x=>String(x.name||'').trim().toLowerCase()===key)||pendingItems.get(key);if(!m&&name){m={id:'item-'+Date.now()+'-'+Math.random().toString(16).slice(2),name,company:String(r.company||'').trim(),pack:String(r.pack||'').trim(),type:r.type,units:1,buy:+r.rate||0,sell:+r.sell||0,source:'Purchase'};pendingItems.set(key,m)}if(m&&r.type)m.type=r.type;if(m&&r.company)m.company=String(r.company).trim();if(m&&r.pack)m.pack=String(r.pack).trim();return {...r,m}});if(rows.some(r=>!r.medicineName||!r.medicineName.trim()))return alert('प्रत्येक औषधाचे नाव तपासा.');if(rows.some(r=>!r.type||!['Human','Veterinary'].includes(r.type)))return alert('प्रत्येक औषधाचा Human / Veterinary प्रकार निवडा.');if(rows.some(r=>!r.batch||!r.expiry||!r.qty||!r.rate))return alert('प्रत्येक औषधाचे Batch, Expiry, Qty आणि Rate तपासा.');const normProduct=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+$('pSaveOcrPurchase')?.addEventListener('click',()=>{const sp=db.suppliers[+$('pSupplier').value];if(!sp)return alert('Supplier निवडा. बिलातून Supplier ओळखला नसेल तर स्वतः निवडा किंवा New Supplier Add करा.');const pendingItems=new Map();const rows=purchaseDraftRows.map(r=>{const name=String(r.medicineName||'').trim(),key=name.toLowerCase();let m=db.stockItems.find(x=>String(x.name||'').trim().toLowerCase()===key)||pendingItems.get(key);if(!m&&name){m={id:'item-'+Date.now()+'-'+Math.random().toString(16).slice(2),name,company:String(r.company||'').trim(),pack:String(r.pack||'').trim(),type:r.type,units:1,buy:+r.rate||0,sell:+r.sell||0,source:'Purchase'};pendingItems.set(key,m)}if(m&&r.type)m.type=r.type;if(m&&r.company)m.company=String(r.company).trim();if(m&&r.pack)m.pack=String(r.pack).trim();return {...r,m}});if(rows.some(r=>!r.medicineName||!r.medicineName.trim()))return alert('प्रत्येक औषधाचे नाव तपासा.');if(rows.some(r=>!r.type||!['Human','Veterinary'].includes(r.type)))return alert('प्रत्येक औषधाचा Human / Veterinary प्रकार निवडा.');if(rows.some(r=>(r._ocrConflicts&&r._ocrConflicts.length)||(r._ocrWarnings&&r._ocrWarnings.length)))return alert('काही OCR माहिती जुळत नाही किंवा संशयास्पद आहे. सूचना असलेल्या फील्डमध्ये बिलानुसार दुरुस्ती करा; त्यानंतरच Purchase Save करा.');if(rows.some(r=>!r.batch||!r.expiry||!r.qty||!r.rate))return alert('प्रत्येक औषधाचे Batch, Expiry, Qty आणि Rate तपासा.');const normProduct=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const supplierComparisons=[];
 for(const row of rows){
  const currentPack=normProduct(row.pack||row.m.pack),currentName=normProduct(row.medicineName);
