@@ -188,7 +188,14 @@ function parseOcrRowsSingleLine(text){
   // Company is populated only when an explicit known manufacturer token is present
   // in the OCR line or an existing medicine record; never guess from the brand.
   const extracted=extractOcrCompany(line,med?.company||'');
-  const medicineName=med?.name||rawName;
+  const cleanNameTokens=rawName.split(/\s+/);
+  if(extracted.company){
+   const companyTokens=extracted.company.toLowerCase().split(/\s+/).filter(Boolean);
+   for(let i=0;i<=cleanNameTokens.length-companyTokens.length;i++){
+    if(companyTokens.every((t,j)=>cleanNameTokens[i+j].toLowerCase()===t)){cleanNameTokens.splice(i,companyTokens.length);break}
+   }
+  }
+  const medicineName=med?.name||cleanNameTokens.join(' ').trim();
   const company=extracted.company||mfgCode;
   const expiry=expiryMonth+'/'+(expiryYear.length===2?'20'+expiryYear:expiryYear);
   const row={medicineId:med?(med.id||med.name):'',medicineName,company,pack,batch,expiry,qty,free,mrp,rate,amount,gstPercent,sell:med?.sell||0,type:med?.type||'',sourceLine:line};
