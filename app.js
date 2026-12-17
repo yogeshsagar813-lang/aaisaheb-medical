@@ -147,6 +147,26 @@ function parseOcrRowsSingleLine(text){
    nameTokens=nameTokens.slice(3);
   }else if(nameTokens.length>=3&&/^[A-Za-z]?\d{1,3}$/.test(nameTokens[0])&&(/^\d{4,8}$/.test(nameTokens[1])||/^[A-Za-z]{2,8}$/.test(nameTokens[1]))&&/^[A-Za-z]{2,8}$/.test(nameTokens[2]))nameTokens=nameTokens.slice(3);
   else if(nameTokens.length>=2&&/^\d{4,8}$/.test(nameTokens[0]))nameTokens=nameTokens.slice(2);
+  // Recover manufacturer code and pack size even when they appear between the product name and batch.
+  if(!mfgCode){
+   for(let i=nameTokens.length-1;i>=0;i--){
+    if(mfgCodes.includes(String(nameTokens[i]).toUpperCase())){mfgCode=String(nameTokens[i]).toUpperCase();nameTokens.splice(i,1);break}
+   }
+  }else{
+   const mfgIndex=nameTokens.findIndex(x=>String(x).toUpperCase()===mfgCode);
+   if(mfgIndex>=0)nameTokens.splice(mfgIndex,1);
+  }
+  if(!pack){
+   for(let i=nameTokens.length-1;i>=0;i--){
+    const token=String(nameTokens[i]||'');
+    if(/^\d+(?:\.\d+)?(?:ML|M|GM|G|KG|LTR|LIT|L|TAB|CAP)$/i.test(token)){
+     pack=normalizeOcrPack(token.replace(/(TAB|CAP)$/i,' $1'));nameTokens.splice(i,1);break;
+    }
+    if(i>0&&/^\d+(?:\.\d+)?$/i.test(String(nameTokens[i-1]))&&/^(?:ML|M|GM|G|KG|LTR|LIT|L|TAB|CAP)$/i.test(token)){
+     pack=normalizeOcrPack(nameTokens[i-1]+' '+token);nameTokens.splice(i-1,2);break;
+    }
+   }
+  }
   while(nameTokens.length&&!/[A-Za-z]/.test(nameTokens[0]))nameTokens.shift();
   const rawName=nameTokens.filter(x=>!/^\d{4,8}$/.test(x)).join(' ').replace(/^[\d.,-]+|[\d.,-]+$/g,'').trim();
   if(rawName.length<3||!/[A-Za-z]/.test(rawName))continue;
