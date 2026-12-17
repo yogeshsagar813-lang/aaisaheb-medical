@@ -136,10 +136,11 @@ function parseOcrRowsSingleLine(text){
   if(rawName.length<3||!/[A-Za-z]/.test(rawName))continue;
   const nums=[...after.matchAll(/\b\d+(?:\.\d{1,2})?\b/g)].map(x=>Number(x[0]));
   let mrp=0,qty=0,free=0,rate=0,amount=0;
-  const closeAmount=(q,p,a)=>Number.isInteger(q)&&q>0&&p>0&&a>0&&Math.abs(q*p-a)<=Math.max(.08,a*.003);
-  if(nums.length>=7){[mrp,qty,free,rate,amount]=nums.slice(0,5);if(!closeAmount(qty,rate,amount)){rate=0;amount=0}}
-  else if(nums.length>=5){const [m,q,n2,n3,n4]=nums;if(closeAmount(q,n3,n4)){mrp=m;qty=q;free=n2;rate=n3;amount=n4}else if(closeAmount(q,n2,n3)){mrp=m;qty=q;free=0;rate=n2;amount=n3}}
-  else if(nums.length===4){const [q,m,p,a]=nums;if(closeAmount(q,p,a)){qty=q;mrp=m;rate=p;amount=a}}
+  // PTR/Rate and Amount are independent printed invoice values.
+  // Never calculate, infer, or overwrite PTR from Qty × Amount.
+  // Standard distributor row: MRP, Qty, Free, PTR, Amount (optional trailing columns ignored).
+  if(nums.length>=5){[mrp,qty,free,rate,amount]=nums.slice(0,5)}
+  else if(nums.length===4){const [q,m,p,a]=nums;qty=q;mrp=m;rate=p;amount=a}
   if(!(qty>0&&qty<=100000))qty=0;
   if(!(free>=0&&free<=100000)||free>qty)free=0;
   if(!(mrp>0&&mrp<1000000))mrp=0;
