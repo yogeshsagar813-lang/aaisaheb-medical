@@ -181,7 +181,7 @@ function parseOcrRowsSingleLine(text){
   if(!(free>=0&&free<=100000)||free>qty)free=0;
   if(!(mrp>0&&mrp<1000000))mrp=0;
   if(!(rate>0&&rate<1000000)|| (mrp>0&&rate>mrp))rate=0;
-  if(!(amount>0&&amount<10000000))amount=0;
+  if(!(amount>0&&amount<10000000)||(mrp>0&&qty>0&&amount>mrp*qty*1.1))amount=0;
   // Do not create phantom rows from continuation/header lines with no quantity or value.
   if(!(qty>0))continue;
   const med=matchMedicineInLine(rawName+' '+line);
