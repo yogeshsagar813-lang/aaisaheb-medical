@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);const JS_BUILD='0.12.43';if($('jsBuildVersion'))$('jsBuildVersion').textContent=JS_BUILD;const KEY='aaisaheb-medical-v01';const EMPTY_DB=()=>({medicines:[],stockItems:[],suppliers:[],purchases:[],bills:[],batches:[],supplierPayments:[]});let db;let storageCorrupt=false;try{db=JSON.parse(localStorage.getItem(KEY)||'null')||EMPTY_DB()}catch{storageCorrupt=true;db=EMPTY_DB();alert('जुना डेटा वाचताना अडचण आली. सुरक्षिततेसाठी नवीन रिकामा डेटा जुन्या डेटावर सेव्ह केला जाणार नाही. आधी उपलब्ध Backup तपासा.')}const save=()=>{if(storageCorrupt){alert('जुना डेटा वाचता आला नाही. सुरक्षिततेसाठी सेव्हिंग थांबवले आहे. आधी Backup तपासा.');return false}try{localStorage.setItem(KEY,JSON.stringify(db));window.dispatchEvent(new CustomEvent('aaisaheb-local-save'));return true}catch(err){alert('डेटा सेव्ह झाला नाही. मोबाईलमध्ये जागा कमी असू शकते. लगेच Backup डाउनलोड करून जागा मोकळी करा.');return false}};const money=n=>'₹'+Number(n||0).toFixed(2);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);const JS_BUILD='0.12.44';if($('jsBuildVersion'))$('jsBuildVersion').textContent=JS_BUILD;const KEY='aaisaheb-medical-v01';const EMPTY_DB=()=>({medicines:[],stockItems:[],suppliers:[],purchases:[],bills:[],batches:[],supplierPayments:[]});let db;let storageCorrupt=false;try{db=JSON.parse(localStorage.getItem(KEY)||'null')||EMPTY_DB()}catch{storageCorrupt=true;db=EMPTY_DB();alert('जुना डेटा वाचताना अडचण आली. सुरक्षिततेसाठी नवीन रिकामा डेटा जुन्या डेटावर सेव्ह केला जाणार नाही. आधी उपलब्ध Backup तपासा.')}const save=()=>{if(storageCorrupt){alert('जुना डेटा वाचता आला नाही. सुरक्षिततेसाठी सेव्हिंग थांबवले आहे. आधी Backup तपासा.');return false}try{localStorage.setItem(KEY,JSON.stringify(db));window.dispatchEvent(new CustomEvent('aaisaheb-local-save'));return true}catch(err){alert('डेटा सेव्ह झाला नाही. मोबाईलमध्ये जागा कमी असू शकते. लगेच Backup डाउनलोड करून जागा मोकळी करा.');return false}};const money=n=>'₹'+Number(n||0).toFixed(2);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function openPage(page){document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x.dataset.page===page));document.querySelectorAll('.page').forEach(x=>x.classList.toggle('hidden',x.id!==page));render();window.scrollTo({top:0,behavior:'smooth'})}
 $('tabs').addEventListener('click',e=>{let b=e.target.closest('button[data-page]');if(!b)return;openPage(b.dataset.page)});
 document.addEventListener('click',e=>{const tile=e.target.closest('[data-open-page]');if(tile)openPage(tile.dataset.openPage)});
@@ -104,9 +104,9 @@ function ocrTableBodyRows(data){
  const tableLines=body.filter(x=>x.cy<endY);
  const anchors=[];
  for(const line of tableLines){
-  const matches=String(line.text||'').match(/\b(?:0?[1-9]|1[0-2])[\/-](?:20\d{2}|\d{2})\b/g)||[];
-  if(matches.length!==1)continue;
-  const expiry=ocrExpiryToken(matches[0]);
+  const dateTokens=String(line.text||'').trim().split(/\s+/).map(token=>({token,expiry:ocrExpiryToken(token)})).filter(x=>x.expiry);
+  if(dateTokens.length!==1)continue;
+  const expiry=dateTokens[0].expiry;
   if(!expiry||!/^ \d{2}\/20\d{2}$/.test(' '+expiry.value))continue;
   if(!anchors.some(a=>Math.abs(a.cy-line.cy)<7))anchors.push({cy:line.cy,line,expiry:expiry.value});
  }
@@ -123,7 +123,7 @@ function ocrTableBodyRows(data){
   const parts=[];
   for(const x of near){const t=String(x.text||'').trim();if(t&&!parts.includes(t))parts.push(t)}
   const line=parts.join(' ').replace(/\s+/g,' ').trim();
-  const expCount=(line.match(/\b(?:0?[1-9]|1[0-2])[\/-](?:20\d{2}|\d{2})\b/g)||[]).length;
+  const expCount=line.split(/\s+/).filter(token=>ocrExpiryToken(token)).length;
   if(expCount!==1||!/[A-Za-z]{2}/.test(line)||line.length>260)continue;
   rows.push(line);
  }
