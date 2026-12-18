@@ -231,7 +231,7 @@ function ocrPageNumberLayout(group){
 function ocrCleanToken(v){return String(v||'').replace(/^[^A-Za-z0-9]+/,'').replace(/[.,;:]+$/,'').replace(/[^A-Za-z0-9.+/*-]+$/,'').trim()}
 function ocrExpiryToken(v){
  let t=ocrCleanToken(v).replace(/^O(?=\d{1,2}[\/-]|\d{3}$)/i,'0').replace(/^[Il](?=\d[\/-]|\d{3}$)/,'1');
- const z=t.match(/^1(0[1-9]|1[0-2])[\\/-](20\\d{2}|\\d{2})$/);if(z)t=t.slice(1);
+ const z=t.match(/^1(0[1-9]|1[0-2])[\/-](20\d{2}|\d{2})$/);if(z)t=t.slice(1);
  let m=t.match(/^(0?[1-9]|1[0-2])[\/-](20\d{2}|\d{2})$/);
  if(m)return {value:m[1].padStart(2,'0')+'/'+(m[2].length===2?'20'+m[2]:m[2]),year:+(m[2].length===2?'20'+m[2]:m[2])};
  m=t.match(/^(0[1-9]|1[0-2])(2\d)$/);if(m)return {value:m[1]+'/20'+m[2],year:2000+ +m[2]};return null;
