@@ -1,4 +1,4 @@
-const CACHE='aaisaheb-medical-v12-47';
+const CACHE='aaisaheb-medical-v12-48';
 const CACHE_PREFIX='aaisaheb-medical-';
 const FILES=['./','./index.html','./app.js','./firebase-auth.js','./manifest.webmanifest','./assets/aaisaheb-medical-logo.svg'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(FILES);await self.skipWaiting();})()));
@@ -8,7 +8,7 @@ self.addEventListener('fetch',event=>{
  if(request.method!=='GET')return;
  const url=new URL(request.url);
  if(url.origin!==self.location.origin)return;
- const freshFirst=request.mode==='navigate'||/\\.(?:html|js|css|webmanifest)$/.test(url.pathname);
+ const freshFirst=request.mode==='navigate'||/\.(?:html|js|css|webmanifest)$/.test(url.pathname);
  if(freshFirst){
   event.respondWith((async()=>{try{const response=await fetch(request,{cache:'no-store'});if(response&&response.ok){const cache=await caches.open(CACHE);cache.put(request,response.clone());}return response;}catch(error){return (await caches.match(request))||(await caches.match('./index.html'));}})());
  }else{
