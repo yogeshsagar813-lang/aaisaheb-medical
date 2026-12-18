@@ -135,6 +135,12 @@ async function ocrReadRowCrops(canvas,data,worker,pageLabel,passes,rawSections){
    last.top=Math.min(last.top,line.top);last.bottom=Math.max(last.bottom,line.bottom);
   }else grouped.push({cy:line.cy,top:line.top,bottom:line.bottom,lines:[line]});
  }
+ // Some suppliers' first item row touches the header and is missed by the full-page pass.
+ // Infer one preceding row only when the first detected row is nearly two pitches below it.
+ if(header!==null&&grouped.length){
+  const inferred=grouped[0].cy-pitch;
+  if(inferred>header+4&&grouped[0].cy-header>pitch*.9)grouped.unshift({cy:inferred,top:inferred,bottom:inferred,lines:[]});
+ }
  const scale=Math.min(2.8,4200/canvas.width),width=Math.max(1,Math.round(canvas.width*scale));
  // OCR line boxes can span multiple table rows. Use the row centre and measured pitch.
  const pad=Math.max(10,Math.min(42,pitch*.48));
