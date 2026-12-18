@@ -1,6 +1,6 @@
-const CACHE='aaisaheb-medical-v12-52';
+const CACHE='aaisaheb-medical-v12-53';
 const CACHE_PREFIX='aaisaheb-medical-';
-const FILES=['./','./index.html','./app.js?v=0.12.43','./firebase-auth.js','./manifest.webmanifest','./assets/aaisaheb-medical-logo.svg'];
+const FILES=['./','./index.html','./app.js?v=0.12.44','./firebase-auth.js','./manifest.webmanifest','./assets/aaisaheb-medical-logo.svg'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(FILES);await self.skipWaiting();})()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{const names=await caches.keys();await Promise.all(names.filter(name=>name.startsWith(CACHE_PREFIX)&&name!==CACHE).map(name=>caches.delete(name)));await self.clients.claim();})()));
 self.addEventListener('fetch',event=>{
