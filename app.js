@@ -84,89 +84,43 @@ function ocrBlockLines(data){
  const out=[];for(const b of data?.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){const t=String(l.text||'').trim(),bb=l.bbox;if(t&&bb&&Number.isFinite(bb.y0)&&Number.isFinite(bb.y1))out.push({text:t,cy:(bb.y0+bb.y1)/2,top:bb.y0,bottom:bb.y1,height:bb.y1-bb.y0})}
  return out.sort((a,b)=>a.cy-b.cy);
 }
-function ocrTableHeaderY(data){
- const lines=ocrBlockLines(data),groups=[],tol=18;
- for(const line of lines){
-  const last=groups[groups.length-1];
-  if(last&&Math.abs(last.cy-line.cy)<=tol){
-   last.lines.push(line);last.cy=last.lines.reduce((n,x)=>n+x.cy,0)/last.lines.length;last.top=Math.min(last.top,line.top);
-  }else groups.push({cy:line.cy,top:line.top,lines:[line]});
- }
- let best=null,score=0;
- const keys=[/HSN/i,/MFG|MFR/i,/PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME/i,/PACK|PKG/i,/BATCH/i,/EXP/i,/MRP/i,/QTY|QUANTITY|FREE|EREE|FRE/i,/PTR|RATE/i,/VALUE|AMOUNT/i];
- for(const g of groups){
-  const t=g.lines.map(x=>x.text).join(' '),n=keys.filter(re=>re.test(t)).length;
-  if(n>score&&n>=4&&/(PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME)/i.test(t)&&/(MRP|QTY|QUANTITY|FREE|EREE|FRE|PTR|RATE|VALUE|AMOUNT)/i.test(t)){best=g;score=n}
- }
- return best?Math.max(0,Math.floor(best.top-3)):null;
+function ocrTableHeaderBand(data){
+ const lines=ocrBlockLines(data),groups=[],tol=20;
+ for(const line of lines){const last=groups[groups.length-1];if(last&&Math.abs(last.cy-line.cy)<=tol){last.lines.push(line);last.cy=last.lines.reduce((n,x)=>n+x.cy,0)/last.lines.length;last.top=Math.min(last.top,line.top);last.bottom=Math.max(last.bottom,line.bottom)}else groups.push({cy:line.cy,top:line.top,bottom:line.bottom,lines:[line]})}
+ let best=null,score=0;const keys=[/HSN|SR\.?/i,/MFG|MFR/i,/PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME/i,/PACK|PKG|PIG/i,/BATCH|BATEN|BANH|BACH/i,/EXP|EXPIRY/i,/MRP/i,/QTY|QUANTITY|FREE|EREE|FRE|TY/i,/PTR|RATE|FATE/i,/VALUE|AMOUNT/i];
+ for(const g of groups){const t=g.lines.map(x=>x.text).join(' '),n=keys.filter(re=>re.test(t)).length;if(n>score&&n>=4&&/(PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME)/i.test(t)&&/(MRP|QTY|QUANTITY|FREE|PTR|RATE|VALUE|AMOUNT)/i.test(t)){best=g;score=n}}
+ return best?{top:best.top,bottom:best.bottom,cy:(best.top+best.bottom)/2}:null;
 }
+function ocrTableHeaderY(data){const b=ocrTableHeaderBand(data);return b?Math.max(0,Math.floor(b.top-3)):null;}
 async function ocrReadColumnRows(canvas,data,worker,pageLabel,passes,rawSections,layout){
- const words=(data?.words||[]).filter(w=>String(w.text||'').trim()&&w.bbox&&Number.isFinite(w.bbox.x0)&&Number.isFinite(w.bbox.x1)&&Number.isFinite(w.bbox.y0)&&Number.isFinite(w.bbox.y1));
+ const words=[],addWord=w=>{const b=w?.bbox,t=String(w?.text||'').trim();if(!t||!b||![b.x0,b.x1,b.y0,b.y1].every(Number.isFinite))return;words.push({text:t,bbox:b,cx:(b.x0+b.x1)/2,cy:(b.y0+b.y1)/2})};
+ for(const w of (data?.words||[]))addWord(w);
+ if(words.length<20)for(const b of (data?.blocks||[]))for(const p of (b.paragraphs||[]))for(const l of (p.lines||[]))for(const w of (l.words||[]))addWord(w);
  if(words.length<20)return 0;
- const headerTop=ocrTableHeaderY(data);if(headerTop===null)return 0;
- const headerWords=words.filter(w=>{const cy=(w.bbox.y0+w.bbox.y1)/2;return cy>=headerTop-10&&cy<=headerTop+42});
- const specs=[
-  ['company',/MFG|MFR|MEG/i],
-  ['gst',/GST/i],
-  ['product',/PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME/i],
-  ['pack',/PACK|PKG|PIG/i],
-  ['batch',/BATCH|BATEN|BANH|BACH/i],
-  ['expiry',/EXP/i],
-  ['mrp',/MRP/i],
-  ['qty',/QTY|QUANTITY|ARY|OTY/i],
-  ['free',/FREE|EREE|FRE/i],
-  ['rate',/PTR|PRE|RATE/i],
-  ['amount',/AMOUNT|VALUE|VALU/i],
-  ['disc',/DISC|DISCOUNT/i]
- ];
- const found=[];
- for(const [key,re] of specs){
-  let hits=headerWords.filter(w=>re.test(String(w.text||'').replace(/[^A-Za-z%]/g,'')));
-  if(key==='product'&&hits.length>1)hits=hits.filter(w=>/PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME/i.test(w.text));
-  if(!hits.length)continue;
-  const left=Math.min(...hits.map(w=>w.bbox.x0)),right=Math.max(...hits.map(w=>w.bbox.x1));
-  found.push({key,cx:(left+right)/2});
- }
- if(!['product','pack','batch','expiry','mrp','qty','rate','amount'].every(k=>found.some(x=>x.key===k)))return 0;
- found.sort((a,b)=>a.cx-b.cx);
- const sourceLines=ocrBlockLines(data).filter(x=>x.cy>headerTop+8&&x.cy<canvas.height-10),heights=sourceLines.map(x=>x.height||14).filter(x=>x>2&&x<80).sort((a,b)=>a-b);
- const rowTol=Math.max(8,Math.min(16,(heights[Math.floor(heights.length/2)]||16)*.75)),groups=[];
- for(const line of sourceLines){
-  const last=groups[groups.length-1];
-  if(last&&Math.abs(last.cy-line.cy)<=rowTol){last.lines.push(line);last.cy=last.lines.reduce((n,x)=>n+x.cy,0)/last.lines.length;last.top=Math.min(last.top,line.top);last.bottom=Math.max(last.bottom,line.bottom)}
-  else groups.push({cy:line.cy,top:line.top,bottom:line.bottom,lines:[line]});
- }
- const rows=groups.filter(g=>/[A-Za-z]{2}/.test(g.lines.map(x=>x.text).join(' '))&&/\d/.test(g.lines.map(x=>x.text).join(' ')));
- if(rows.length<2)return 0;
- const gaps=[];for(let i=1;i<rows.length;i++){const d=rows[i].cy-rows[i-1].cy;if(d>8&&d<Math.min(180,canvas.height*.2))gaps.push(d)}
- gaps.sort((a,b)=>a-b);const pitch=gaps.length?gaps[Math.floor(gaps.length/2)]:24,matchTol=Math.max(10,Math.min(24,pitch*.48));
- const top=Math.max(0,Math.floor(headerTop-3)),scale=Math.min(5,2400/Math.max(1,canvas.height-top)),cells={};
- for(let i=0;i<found.length;i++){
-  const f=found[i],left=Math.max(0,Math.floor(i===0?0:(found[i-1].cx+f.cx)/2)),right=Math.min(canvas.width,Math.ceil(i===found.length-1?canvas.width:(f.cx+found[i+1].cx)/2));
-  if(right-left<5)continue;
-  const c=document.createElement('canvas');c.width=Math.max(1,Math.round((right-left)*scale));c.height=Math.max(1,Math.round((canvas.height-top)*scale));
-  const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;try{ctx.filter='grayscale(1) contrast(1.15)'}catch(e){}ctx.drawImage(canvas,left,top,right-left,canvas.height-top,0,0,c.width,c.height);
-  await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});
-  const read=await worker.recognize(c,{}, {blocks:true}),lines=ocrBlockLines(read?.data||{});
-  cells[f.key]=lines.map(x=>({cy:top+x.cy/scale,text:String(x.text||'').trim()})).filter(x=>x.text&&x.cy>top+8);
- }
- const cell=(key,cy)=>(cells[key]||[]).filter(x=>Math.abs(x.cy-cy)<=matchTol).map(x=>x.text).join(' ').replace(/[|]+/g,' ').replace(/\s+/g,' ').trim();
- const synthetic=[];
- for(const row of rows){
-  const c={};for(const f of found)c[f.key]=cell(f.key,row.cy);
-  const product=c.product||row.lines.map(x=>x.text).join(' ').trim(),batch=String(c.batch||'').replace(/\s+/g,''),expiry=String(c.expiry||'').replace(/\s+/g,'');
-  if(!product||!batch||!expiry)continue;
-  const company=c.company||'',gst=c.gst||'',pack=c.pack||'',mrp=c.mrp||'',qty=c.qty||'',free=c.free||'0',rate=c.rate||'',amount=c.amount||'',disc=c.disc||'0';
-  const line=layout==='QTY_FIRST'
-   ? [company,gst,product,pack,batch,expiry,qty,free,mrp,rate,amount].filter(Boolean).join(' ')
-   : [company,product,pack,batch,expiry,mrp,qty,free,rate,amount,disc,gst].filter((v,i)=>v!==''||i===7||i===10).join(' ');
-  if(line.length>20)synthetic.push(line);
- }
+ const band=ocrTableHeaderBand(data);if(!band)return 0;
+ const headerWords=words.filter(w=>w.cy>=band.top-12&&w.cy<=band.bottom+18);if(headerWords.length<6)return 0;
+ const alpha=w=>String(w.text||'').toUpperCase().replace(/[^A-Z]/g,'');
+ const hits=re=>headerWords.filter(w=>re.test(alpha(w))&&alpha(w).length>0).sort((a,b)=>a.cx-b.cx);
+ const center=arr=>arr.length?{cx:(Math.min(...arr.map(w=>w.bbox.x0))+Math.max(...arr.map(w=>w.bbox.x1)))/2}:null,cols={};
+ const direct=[['company',/^(?:MFG|MFR|MEG|MIR)$/],['gst',/^GST$/],['product',/(?:PRODUCT|PARTICULAR|DESCRIPTION|ITEM|NAME)/],['pack',/^(?:PACK|PKG|PIG)$/],['batch',/^(?:BATCH|BATEN|BANH|BACH)$/],['expiry',/^(?:EXP|EXPI|EXPIRY)$/],['mrp',/^MRP$/],['qty',/^(?:QTY|QUANTITY|ARY|OTY|TY)$/],['free',/^(?:FREE|EREE|FRE)$/],['rate',/^(?:PTR|PRE|RATE|FATE)$/],['amount',/^(?:AMOUNT|VALUE|VALU)$/],['disc',/^(?:DISC|DISCOUNT|DIET)$/]];
+ for(const [k,re] of direct){const v=hits(re);if(v.length)cols[k]=center(v)}
+ if(cols.batch&&cols.free){const missing=['expiry','mrp','qty'].filter(k=>!cols[k]);if(missing.length){const bw=headerWords.filter(w=>w.cx>cols.batch.cx+3&&w.cx<cols.free.cx-3&&!Object.values(cols).some(c=>Math.abs(c.cx-w.cx)<8)&&alpha(w).length>=1).sort((x,y)=>x.cx-y.cx);for(let i=0;i<Math.min(missing.length,bw.length);i++)cols[missing[i]]={cx:bw[i].cx}}}
+ if(!cols.rate&&cols.free&&cols.amount){const bw=headerWords.filter(w=>w.cx>cols.free.cx+3&&w.cx<cols.amount.cx-3&&alpha(w).length>=2).sort((x,y)=>x.cx-y.cx);if(bw.length)cols.rate={cx:bw[bw.length-1].cx}}
+ if(!cols.gst&&cols.amount){const r=headerWords.filter(w=>w.cx>cols.amount.cx+5&&/^\d{1,2}$/.test(String(w.text||'').trim())).sort((x,y)=>y.cx-x.cx);if(r.length)cols.gst={cx:r[0].cx}}
+ const required=['product','pack','batch','expiry','mrp','qty','rate','amount'];if(!required.every(k=>cols[k]))return 0;
+ const found=Object.entries(cols).map(([key,v])=>({key,cx:v.cx})).sort((x,y)=>x.cx-y.cx),bodyStart=band.cy+(band.bottom-band.top)*.25;
+ const lines=ocrBlockLines(data).filter(x=>x.cy>bodyStart&&x.cy<canvas.height-5),heights=lines.map(x=>x.height||14).filter(x=>x>2&&x<100).sort((x,y)=>x-y),tol=Math.max(9,Math.min(20,(heights[Math.floor(heights.length/2)]||16)*.28)),groups=[];
+ for(const line of lines){const last=groups[groups.length-1];if(last&&Math.abs(line.cy-last.cy)<=tol){last.lines.push(line);last.cy=last.lines.reduce((n,x)=>n+x.cy,0)/last.lines.length;last.top=Math.min(last.top,line.top);last.bottom=Math.max(last.bottom,line.bottom)}else groups.push({cy:line.cy,top:line.top,bottom:line.bottom,lines:[line]})}
+ const rows=groups.filter(g=>/[A-Za-z]{2}/.test(g.lines.map(x=>x.text).join(' '))&&/\d/.test(g.lines.map(x=>x.text).join(' ')));if(rows.length<2)return 0;
+ const gaps=[];for(let i=1;i<rows.length;i++){const d=rows[i].cy-rows[i-1].cy;if(d>8&&d<Math.min(180,canvas.height*.2))gaps.push(d)}gaps.sort((x,y)=>x-y);const pitch=gaps.length?gaps[Math.floor(gaps.length/2)]:24,matchTol=Math.max(12,Math.min(30,pitch*.52)),top=Math.max(0,Math.floor(band.top-4)),scale=Math.min(4,2800/Math.max(1,canvas.height-top)),cells={};
+ for(let i=0;i<found.length;i++){const f=found[i],left=Math.max(0,Math.floor(i===0?0:(found[i-1].cx+f.cx)/2)),right=Math.min(canvas.width,Math.ceil(i===found.length-1?canvas.width:(f.cx+found[i+1].cx)/2));if(right-left<5)continue;const c=document.createElement('canvas');c.width=Math.max(1,Math.round((right-left)*scale));c.height=Math.max(1,Math.round((canvas.height-top)*scale));const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=true;try{ctx.filter='grayscale(1) contrast(1.18)'}catch(e){}ctx.drawImage(canvas,left,top,right-left,canvas.height-top,0,0,c.width,c.height);await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});const read=await worker.recognize(c,{}, {blocks:true}),cellLines=ocrBlockLines(read?.data||{});cells[f.key]=cellLines.map(x=>({cy:top+x.cy/scale,text:String(x.text||'').trim()})).filter(x=>x.text&&x.cy>bodyStart-8)}
+ const cell=(k,cy)=>(cells[k]||[]).filter(x=>Math.abs(x.cy-cy)<=matchTol).map(x=>x.text).join(' ').replace(/[|]+/g,' ').replace(/\s+/g,' ').trim(),synthetic=[];
+ for(const row of rows){const c={};for(const f of found)c[f.key]=cell(f.key,row.cy);const product=c.product||row.lines.map(x=>x.text).join(' ').trim(),batch=String(c.batch||'').replace(/\s+/g,''),expiry=String(c.expiry||'').replace(/\s+/g,'');if(!product||!batch||!expiry)continue;const company=c.company||'',gst=c.gst||'',pack=c.pack||'',mrp=c.mrp||'',qty=c.qty||'',free=c.free||'0',rate=c.rate||'',amount=c.amount||'',disc=c.disc||'0';const line=layout==='QTY_FIRST'?[company,gst,product,pack,batch,expiry,qty,free,mrp,rate,amount].filter(Boolean).join(' '):[company,product,pack,batch,expiry,mrp,qty,free,rate,amount,disc,gst].filter((v,i)=>v!==''||i===7||i===10).join(' ');if(line.length>20)synthetic.push(line)}
  if(synthetic.length){const label=pageLabel+' Column Table PSM6';passes.push({label,text:synthetic.join('\n')});rawSections.push('['+label+']\n'+synthetic.join('\n'))}
  return synthetic.length;
 }
 async function ocrReadRowCrops(canvas,data,worker,pageLabel,passes,rawSections){
- const lines=ocrBlockLines(data),header=ocrTableHeaderY(data),ignored=/contact|mail|gstin|invoice|bill time|bank|gross|net|taxable|discount|terms|fda|due date|phone|address|cash|total/i;
+ const lines=ocrBlockLines(data),headerBand=ocrTableHeaderBand(data),header=headerBand?headerBand.cy+(headerBand.bottom-headerBand.top)*.25:ocrTableHeaderY(data),ignored=/contact|mail|gstin|invoice|bill time|bank|gross|net|taxable|discount|terms|fda|due date|phone|address|cash|total/i;
  let rows=lines.filter(x=>x.text.length>=8&&/[A-Za-z]{2}/.test(x.text)&&/\d/.test(x.text)&&!ignored.test(x.text));
  if(header!==null)rows=rows.filter(x=>x.cy>header+4);
  if(rows.length<2)return 0;
@@ -195,9 +149,9 @@ async function ocrReadRowCrops(canvas,data,worker,pageLabel,passes,rawSections){
   await worker.setParameters({tessedit_pageseg_mode:'11',preserve_interword_spaces:'1'});
   const p11=await worker.recognize(crop),t11=String(p11?.data?.text||'').trim();
   if(t11){const label=pageLabel+' Row Crop PSM11 '+count;passes.push({label,text:t11});rawSections.push('['+label+']\n'+t11)}
-  await worker.setParameters({tessedit_pageseg_mode:'13',preserve_interword_spaces:'1'});
+  await worker.setParameters({tessedit_pageseg_mode:'7',preserve_interword_spaces:'1'});
   const p13=await worker.recognize(crop),t13=String(p13?.data?.text||'').trim();
-  if(t13){const label=pageLabel+' Row Crop PSM13 '+count;passes.push({label,text:t13});rawSections.push('['+label+']\n'+t13)}
+  if(t13){const label=pageLabel+' Row Crop PSM7 '+count;passes.push({label,text:t13});rawSections.push('['+label+']\n'+t13)}
  }
  return count;
 }
@@ -357,7 +311,7 @@ function parseOcrRows(text,layout=''){
 }
 function mergeOcrPassRows(passResults){
  const pages=new Map();for(const p of passResults||[]){const label=String(p.label||''),page=(label.match(/पान\s*\d+\s*\/\s*\d+/)||[])[0]||'page-1';if(!pages.has(page))pages.set(page,[]);pages.get(page).push(p)}
- const result=[],priority=p=>{const l=String(p.label||'');if(l.includes('Column Table PSM6'))return 0;if(l.includes('Row Crop PSM13'))return 1;if(l.includes('Row Crop PSM4'))return 2;if(l.includes('Row Crop PSM11'))return 3;if(l.includes('Header Table PSM6'))return 4;if(l.includes('Table Crop PSM6'))return 5;if(l.includes('Focus Table PSM4'))return 6;if(l.includes('Header Table PSM4'))return 7;if(l.includes('Full Page'))return 8;if(l.includes('Sparse'))return 9;return 10};
+ const result=[],priority=p=>{const l=String(p.label||'');if(l.includes('Column Table PSM6'))return 0;if(l.includes('Row Crop PSM7'))return 1;if(l.includes('Row Crop PSM4'))return 2;if(l.includes('Row Crop PSM11'))return 3;if(l.includes('Header Table PSM6'))return 4;if(l.includes('Table Crop PSM6'))return 5;if(l.includes('Focus Table PSM4'))return 6;if(l.includes('Header Table PSM4'))return 7;if(l.includes('Full Page'))return 8;if(l.includes('Sparse'))return 9;return 10};
  const good=r=>{const line=String(r?.sourceLine||''),batch=String(r?.batch||'');return !!r&&!!r.medicineName&&!!batch&&line.length<=450&&!/\b(?:bill\s*time|page\s+\d|contact|gstin|invoice\s*no|mail)\b/i.test(line)&&!/^d{1,2}:\d{2}(?::\d{2})?(?:AM|PM)?$/i.test(batch)&&/[A-Za-z]{2}/.test(String(r.medicineName))};
  const fields=['company','pack','batch','expiry','qty','free','mrp','rate','amount','gstPercent','scheme','netRate','sell','medicineId','type'],numeric=new Set(['qty','free','mrp','rate','amount','gstPercent','netRate','sell']);
  const hasValue=(k,v)=>v!==''&&v!=null&&(typeof v!=='number'||v!==0||k==='free'||k==='gstPercent');
@@ -365,7 +319,7 @@ function mergeOcrPassRows(passResults){
  const equal=(k,a,b)=>numeric.has(k)?Number.isFinite(+a)&&Number.isFinite(+b)&&Math.abs(+a-(+b))<.005:k==='batch'?ocrTokenSimilarity(a,b)>=.84:String(a||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===String(b||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
  const addVote=(map,k,value,pass,quality)=>{if(!hasValue(k,value))return;if(!map[k])map[k]=[];let v=map[k].find(x=>equal(k,x.value,value));if(!v){v={value,passes:new Set(),weight:0,quality};map[k].push(v)}if(!v.passes.has(pass)){v.passes.add(pass);v.weight+=weight(k,pass);v.quality=Math.max(v.quality,quality)}};
  const finishVotes=(row,votes)=>{const conflicts=[];for(const k of fields){const groups=votes[k]||[];if(!groups.length){if(numeric.has(k))row[k]=0;else row[k]='';continue}groups.sort((x,y)=>y.weight-x.weight||y.quality-x.quality);const first=groups[0],second=groups[1];if(second&&first.weight===second.weight){row[k]=numeric.has(k)?0:'';conflicts.push(k)}else row[k]=first.value}row._ocrConflicts=[...new Set([...(row._ocrConflicts||[]),...conflicts])];row._ocrWarnings=[...new Set(row._ocrWarnings||[])];if(+row.mrp>0)row._ocrWarnings=row._ocrWarnings.filter(x=>x!=='mrp');return row};
- for(const group of pages.values()){const layout=ocrPageNumberLayout(group),candidates=[];for(const p of group){const label=String(p.label||'');if(label.includes('स्थानानुसार'))continue;const rowCrop=/Row Crop PSM(?:4|11|13)/.test(label),parsed=rowCrop?parseOcrRowsSingleLine(normalizeOcrText(p.text||'').join(' '),layout,true):parseOcrRows(p.text||'',layout);for(const row of parsed)if(good(row))candidates.push({row,pass:label,quality:ocrRowQuality(row)})}
+ for(const group of pages.values()){const layout=ocrPageNumberLayout(group),candidates=[];for(const p of group){const label=String(p.label||'');if(label.includes('स्थानानुसार'))continue;const rowCrop=/Row Crop PSM(?:4|7|11)/.test(label),parsed=rowCrop?normalizeOcrText(p.text||'').flatMap(line=>parseOcrRowsSingleLine(line,layout,true)):parseOcrRows(p.text||'',layout);for(const row of parsed)if(good(row))candidates.push({row,pass:label,quality:ocrRowQuality(row)})}
   candidates.sort((x,y)=>y.quality-x.quality||priority({label:x.pass})-priority({label:y.pass}));const page=[];
   for(const item of candidates){const src=item.row;let match=null,best=0;for(const dst of page){const bs=ocrTokenSimilarity(dst.batch,src.batch),ns=ocrNameSimilarity(dst.medicineName,src.medicineName),score=bs*.55+ns*.45;if(bs>=.78&&ns>=.35&&score>best){best=score;match=dst}}
    if(!match){const row={...src,_ocrConflicts:[...(src._ocrConflicts||[])],_ocrWarnings:[...(src._ocrWarnings||[])]};row._ocrVotes={};for(const k of fields)addVote(row._ocrVotes,k,src[k],item.pass,item.quality);row._ocrPasses=[item.pass];page.push(row)}
