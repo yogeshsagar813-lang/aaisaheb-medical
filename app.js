@@ -127,7 +127,7 @@ function ocrTableBodyRows(data){
   const batchIndex=ocrFindBatchAfterPack(tokens);
   const hasPack=!!ocrPackAt(tokens,tokens.length);
   if(expiryCount>1)continue;
-  if(!hasPack&&!batchIndex>=0&&expiryCount===0)continue;
+  if(!hasPack&&batchIndex<0&&expiryCount===0)continue;
   rows.push(line);
  }
  const unique=[];
