@@ -124,10 +124,7 @@ function ocrTableBodyRows(data){
   if(!/[A-Za-z]{2}/.test(line)||line.length>320)continue;
   const tokens=line.split(/\s+/).map(ocrCleanToken).filter(Boolean);
   const expiryCount=tokens.filter(token=>ocrExpiryToken(token)).length;
-  const batchIndex=ocrFindBatchAfterPack(tokens);
-  const hasPack=!!ocrPackAt(tokens,tokens.length);
   if(expiryCount>1)continue;
-  if(!hasPack&&batchIndex<0&&expiryCount===0)continue;
   rows.push(line);
  }
  const unique=[];
